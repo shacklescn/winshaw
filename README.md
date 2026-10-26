@@ -1,0 +1,77 @@
+# winshaw
+
+macOS 上的 SSH 终端与 SFTP 文件工作区。以 Windows Xshell / Xftp 的工作流程为对标，当前版本为 **0.1.0 · R1**，包含自定义终端与双向传输图标。
+
+## 运行
+
+- 系统：macOS 13 或以上，Apple Silicon（M 系列）。当前在本机 arm64 系统构建和验证；尚未在所有最低版本系统上实测。
+- 应用：`release/mac-arm64/winshaw.app`。
+- 安装镜像：`release/winshaw-0.1.0-arm64.dmg`；打开后将 winshaw 拖到 Applications。
+- 不需要另外安装 Node.js、Python 或 Xcode 即可运行打包应用。
+- 将应用复制到“应用程序”目录后打开。当前采用本地 ad-hoc 签名，未做 Apple Developer ID 签名与公证，属于本地测试版本。
+
+创建 SSH 会话，填写主机、端口、用户名和认证方式。首次连接先核对服务器 SHA256 主机指纹。连接后可在“终端”和“文件”间切换；文件工作区左侧为本地、右侧为远端。
+
+传输前选择重名策略：默认跳过；也可以明确选择自动重命名或覆盖。队列支持暂停、继续、取消和重试。断线后重新连接同一会话、主机、端口和用户，失败任务会绑定到新连接，由你手动重试。
+
+## 当前能力
+
+- 会话分组、收藏、搜索、最近连接、复制、JSON 导入导出、基础 OpenSSH 配置导入。
+- SSH 密码、加密私钥、agent 与交互认证；主机指纹确认与变更阻断；单级跳板；本地与远程 TCP 转发。
+- 保持缓冲的多标签终端、双终端分屏、搜索、主题和字号、日志导出、多行输入、显式广播目标、命令片段。
+- SFTP 双栏浏览、路径收藏、筛选排序、隐藏文件、上传下载与递归目录、进度、两项并发、受校验的续传。
+- 文件夹创建、改名、删除确认、权限修改、2 MiB 以内 UTF-8 远程文本编辑与保存冲突检查。
+
+完整实现与验证范围见 [功能清单](docs/FEATURES.md)，构建和测试记录见 [验证记录](docs/VALIDATION.md)。
+
+## 配置与凭据
+
+配置默认位于 `~/Library/Application Support/winshaw/`：
+
+- `state.json`：会话、命令片段、书签和外观设置；不写入密码或私钥内容。
+- `secrets.json`：仅在选择保存凭据后写入，使用 Electron safeStorage 调用 macOS 的安全存储机制加密。
+- `hosts.json`：已确认的主机指纹。
+
+密码默认只用于当前连接。私钥在主进程从你选择的路径读取。会话导出不会导出保存的密码、私钥口令或私钥内容。终端日志包含远端输出，导出前请留意其中的业务信息。
+
+## 开发与构建
+
+开发需要 Node.js 24、pnpm 11 和 macOS。依赖使用锁文件固定。
+
+```sh
+pnpm install --frozen-lockfile
+pnpm setup:electron
+pnpm dev
+```
+
+Electron 45 的运行时通过 `pnpm setup:electron` 单独下载。若 GitHub 下载不可达，可以设置 Electron 下载镜像，安装器仍按 Electron 包内的校验和验证运行时：
+
+```sh
+ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ pnpm setup:electron
+```
+
+```sh
+pnpm test
+pnpm typecheck
+pnpm build
+pnpm smoke
+pnpm test:ui
+pnpm package:mac
+pnpm package:dmg
+```
+
+`pnpm package:mac` 优先复用本机已安装的 arm64 Electron 运行时，生成应用并做本地 ad-hoc 签名和严格校验。`pnpm package:intel` 提供 Intel 构建入口；当前未交付或验证 Intel 包。
+
+修改品牌图标后可在 macOS 上运行 `swift scripts/icon.swift` 与 `iconutil -c icns build/icon.iconset -o build/icon.icns` 重新生成图标。
+
+## 明确的版本边界
+
+- R1 以 SSH2 + SFTP 为主。FTP/FTPS、目录同步、定时任务、脚本/触发器、串口、Telnet、RDP 等仍在后续阶段，当前不宣称与 Windows 产品全部功能等价。
+- OpenSSH 导入支持字面 Host、HostName、User、Port、IdentityFile 与 ServerAliveInterval；不执行 Include、Match、ProxyCommand 等指令，导入时会报告差异。
+- 当前连接同时请求交互式 shell；仅允许 SFTP、拒绝 shell 的受限账户尚不支持。
+- 队列和运行中的连接不会在应用退出后恢复；未完成的部分文件可能留在目标目录。重启后不盲目使用这些部分文件续传。
+- 续传和远程编辑以大小和修改时间检查变化；无法识别保持相同大小与时间的外部修改，也无法提供服务端原子比较并替换。
+- 递归传输不跟随符号链接，特殊设备、socket 和 FIFO 不作为普通文件传输。新传输文件默认权限为 0600，权限可另行修改。
+- 当前没有使用你的生产服务器或真实凭据测试。验证使用绑定 loopback 的临时 SSH/SFTP 服务；真实企业服务器的算法、认证策略和网络条件仍需实际兼容性验收。
+
+winshaw 为独立实现，不是 NetSarang 官方 macOS 移植。品牌图标、界面和实现可在当前源代码中继续自定义。
