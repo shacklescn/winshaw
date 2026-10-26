@@ -104,6 +104,8 @@ try{
   assert.equal(await readFile(path.join(local,'下载.txt'),'utf8'),'edited from winshaw\n');
   console.log('smoke: remote edit + download bytes verified');
   await page.screenshot({path:path.join(artifacts,'winshaw-files.png')});
+  if((await page.evaluate(()=>window.winshaw.bootstrap())).state.settings.theme==='light')await page.getByRole('button',{name:'切换深色主题'}).click();
+  await page.screenshot({path:path.join(artifacts,'winshaw-dark.png')});
   await page.getByRole('button',{name:'切换浅色主题'}).click();
   await page.waitForFunction(()=>document.documentElement.dataset.theme==='light',undefined,{polling:100,timeout:15000});
   await page.screenshot({path:path.join(artifacts,'winshaw-light.png')});

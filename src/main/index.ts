@@ -102,7 +102,7 @@ function setupIPC(){
 function createWindow(){
   initializeServices();
   closeApproved=false;
-  window=new BrowserWindow({width:1440,height:940,minWidth:1060,minHeight:700,title:'winshaw',titleBarStyle:'hiddenInset',trafficLightPosition:{x:17,y:16},backgroundColor:'#10161f',show:false,
+  window=new BrowserWindow({width:1440,height:940,minWidth:1060,minHeight:700,title:'winshaw',titleBarStyle:'hiddenInset',trafficLightPosition:{x:17,y:16},backgroundColor:store.read().settings.theme==='light'?'#f0f0f0':'#33363c',show:false,
     webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true}});
   window.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   window.webContents.on('will-navigate',(event,url)=>{if(!isTrustedRenderer(url,development))event.preventDefault();});

@@ -77,7 +77,7 @@ export class Store {
   constructor(private directory:string,private codec?:SecretCodec) {
     mkdirSync(directory,{recursive:true,mode:0o700});
     this.state={version:1,sessions:[],snippets:[{id:randomUUID(),name:'系统状态',command:'uptime'},{id:randomUUID(),name:'磁盘空间',command:'df -h'}],bookmarks:[],
-      settings:{theme:'dark',fontSize:13,localPath:homedir(),showHidden:false}};
+      settings:{theme:'light',fontSize:13,localPath:homedir(),showHidden:false}};
     const persisted=this.load('state.json');
     if(persisted){
       if(persisted.version!==1 || !Array.isArray(persisted.sessions)) throw new Error('配置版本无效或文件损坏，请备份配置目录后修复');

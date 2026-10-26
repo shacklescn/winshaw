@@ -12,7 +12,7 @@ function entry(id: string) { let item = registry.get(id); if (!item) { item = { 
 export function writeTerminal(id: string, data: string) { const item = entry(id); if (item.terminal) item.terminal.write(data); else { item.backlog.push(data); if (item.backlog.length > 2000) item.backlog.shift(); } }
 export function disposeTerminal(id: string) { registry.delete(id); }
 export function fitTerminals() { for (const value of registry.values()) value.fit?.(); }
-const terminalTheme = (theme: Settings['theme']) => theme === 'dark' ? { background: '#11171e', foreground: '#e0e5e9', cursor: '#7bdbc0', selectionBackground: '#305f5a', black: '#1d2935', red: '#f5898b', green: '#8bd3ac', yellow: '#e8cf8c', blue: '#87b7e6', magenta: '#c3a0e5', cyan: '#7dd6d0', white: '#e8edf0', brightBlack: '#6f7d8a', brightRed: '#ffa8a6', brightGreen: '#a5e3bb', brightYellow: '#f1dfa7', brightBlue: '#a9cdf1', brightMagenta: '#d9bcef', brightCyan: '#a0e5dc', brightWhite: '#ffffff' } : { background: '#fcfcfa', foreground: '#263640', cursor: '#16816e', selectionBackground: '#bbdcd3', black: '#263640', red: '#b94350', green: '#28744f', yellow: '#8b6716', blue: '#356fa3', magenta: '#80559d', cyan: '#26797e', white: '#e0e6e5', brightBlack: '#718087', brightRed: '#c9525a', brightGreen: '#328860', brightYellow: '#9b791d', brightBlue: '#4487bd', brightMagenta: '#9967b4', brightCyan: '#30969a', brightWhite: '#ffffff' };
+const terminalTheme = (_theme: Settings['theme']) => ({ background: '#283033', foreground: '#e3e5e5', cursor: '#19ed19', selectionBackground: '#397caa', black: '#1d2528', red: '#ee7775', green: '#6bdb80', yellow: '#e1d17c', blue: '#50a9ed', magenta: '#bc92d8', cyan: '#6acbd3', white: '#e3e5e5', brightBlack: '#899296', brightRed: '#ff9693', brightGreen: '#9ae8a7', brightYellow: '#f6e4a1', brightBlue: '#8ac5f3', brightMagenta: '#dab6ef', brightCyan: '#a0e5e6', brightWhite: '#ffffff' });
 
 function TerminalSurface({ connection, settings, visible, api, onInput, onSearch, focused, onFocus }: { connection: ConnectionInfo; settings: Settings; visible: boolean; api: WinshawAPI; onInput: (id: string, data: string) => void; onSearch: () => void; focused: boolean; onFocus: () => void }) {
   const container = useRef<HTMLDivElement>(null);
@@ -20,7 +20,7 @@ function TerminalSurface({ connection, settings, visible, api, onInput, onSearch
   useEffect(() => {
     const node = container.current!;
     const item = entry(connection.id);
-    const terminal = new Terminal({ fontFamily: '"SFMono-Regular", "SF Mono", Menlo, Monaco, Consolas, monospace', fontSize: settings.fontSize, lineHeight: 1.22, cursorBlink: true, cursorStyle: 'bar', scrollback: 20000, allowProposedApi: false, theme: terminalTheme(settings.theme), macOptionIsMeta: true, convertEol: false });
+    const terminal = new Terminal({ fontFamily: '"SFMono-Regular", "SF Mono", Menlo, Monaco, Consolas, monospace', fontSize: settings.fontSize, lineHeight: 1.22, cursorBlink: true, cursorStyle: 'block', scrollback: 20000, allowProposedApi: false, theme: terminalTheme(settings.theme), macOptionIsMeta: true, convertEol: false });
     const fit = new FitAddon(); const search = new SearchAddon();
     terminal.loadAddon(fit); terminal.loadAddon(search); terminal.loadAddon(new WebLinksAddon());
     terminal.open(node); item.terminal = terminal; item.search = search;
@@ -48,8 +48,9 @@ export function TerminalWorkspace({ connections, activeId, splitId, settings, ap
     {[...connections].sort((a, b) => Number(b.id === activeId) - Number(a.id === activeId)).map(connection => <TerminalSurface key={connection.id} connection={connection} settings={settings} visible={connection.id === activeId || connection.id === splitId} api={api} onInput={onInput} onSearch={() => setSearchOpen(true)} focused={(focusId || activeId) === connection.id} onFocus={() => setFocusId(connection.id)}/>)}
   </div>;
 }
-export function BroadcastPanel({ connections, targets, setTargets, snippets, api, onClose, onError }: { connections: ConnectionInfo[]; targets: string[]; setTargets: (ids: string[]) => void; snippets: Snippet[]; api: WinshawAPI; onClose: () => void; onError: (text: string) => void }) {
-  const [command, setCommand] = useState(''); const [newline, setNewline] = useState(true); const [edit, setEdit] = useState<Snippet | null>(null); const [saving, setSaving] = useState(false); const [error, setError] = useState('');
+export function BroadcastPanel({ commandDraft, onDraftConsumed, connections, targets, setTargets, snippets, api, onClose, onError }: { commandDraft?: { command: string; revision: number }; onDraftConsumed: (draft: { command: string; revision: number }) => void; connections: ConnectionInfo[]; targets: string[]; setTargets: (ids: string[]) => void; snippets: Snippet[]; api: WinshawAPI; onClose: () => void; onError: (text: string) => void }) {
+  const [command, setCommand] = useState(commandDraft?.command || ''); const [newline, setNewline] = useState(true); const [edit, setEdit] = useState<Snippet | null>(null); const [saving, setSaving] = useState(false); const [error, setError] = useState('');
+  useEffect(() => { if (commandDraft) { setCommand(commandDraft.command); onDraftConsumed(commandDraft); } }, [commandDraft, onDraftConsumed]);
   const ready = connections.filter(connection => connection.status === 'ready');
   const save = async () => { if (!edit?.name.trim() || !edit.command.trim()) { setError('片段名称与命令不能为空。'); return; } setSaving(true); try { await api.saveSnippets([...snippets.filter(item => item.id !== edit.id), edit]); setEdit(null); setError(''); } catch (reason) { setError(errorText(reason)); } finally { setSaving(false); } };
   const remove = async (id: string) => { try { await api.saveSnippets(snippets.filter(item => item.id !== id)); } catch (reason) { onError(errorText(reason)); } };

@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 const {version}=JSON.parse(await readFile('package.json','utf8'));
-const app=path.resolve('release/mac-arm64/winshaw.app');
+const app=path.resolve(`release/${version}/mac-arm64/winshaw.app`);
 const output=path.resolve(`release/winshaw-${version}-arm64.dmg`);
 const stage=await mkdtemp(path.join(tmpdir(),'winshaw-dmg-'));
 function run(command,args){const result=spawnSync(command,args,{stdio:'inherit'});if(result.error)throw result.error;if(result.status!==0)throw new Error(`${command} failed (${result.status})`);}
