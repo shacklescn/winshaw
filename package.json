@@ -1,6 +1,6 @@
 {
   "name": "winshaw",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "SSH terminal and SFTP workspace for macOS",
   "private": true,
   "type": "module",
@@ -15,6 +15,7 @@
     "test": "tsx --test tests/*.test.ts",
     "test:ui": "node --import tsx scripts/ui-regressions.mjs",
     "test:chrome": "node --import tsx scripts/ui-chrome.mjs",
+    "test:contrast": "node --import tsx scripts/terminal-contrast.mjs",
     "start": "electron .",
     "package:mac": "pnpm build && node scripts/package.mjs arm64",
     "package:intel": "pnpm build && node scripts/package.mjs x64",

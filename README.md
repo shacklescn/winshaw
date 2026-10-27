@@ -1,12 +1,12 @@
 # winshaw
 
-macOS 上的 SSH 终端与 SFTP 文件工作区。以 Windows Xshell / Xftp 的工作流程为对标，当前版本为 **0.1.1 · R1**，界面采用 Xshell 8 风格的紧凑菜单、工具栏、地址栏与会话树，保留 winshaw 自定义图标。
+macOS 上的 SSH 终端与 SFTP 文件工作区。以 Windows Xshell / Xftp 的工作流程为对标，当前版本为 **0.1.2 · R1**，界面采用 Xshell 8 风格的紧凑菜单、工具栏、地址栏与会话树，保留 winshaw 自定义图标。
 
 ## 运行
 
 - 系统：macOS 13 或以上，Apple Silicon（M 系列）。当前在本机 arm64 系统构建和验证；尚未在所有最低版本系统上实测。
-- 应用：`release/0.1.1/mac-arm64/winshaw.app`。
-- 安装镜像：`release/winshaw-0.1.1-arm64.dmg`；打开后将 winshaw 拖到 Applications。
+- 应用：`release/0.1.2/mac-arm64/winshaw.app`。
+- 安装镜像：`release/winshaw-0.1.2-arm64.dmg`；打开后将 winshaw 拖到 Applications。
 - 不需要另外安装 Node.js、Python 或 Xcode 即可运行打包应用。
 - 将应用复制到“应用程序”目录后打开。当前采用本地 ad-hoc 签名，未做 Apple Developer ID 签名与公证，属于本地测试版本。
 
@@ -22,7 +22,11 @@ macOS 上的 SSH 终端与 SFTP 文件工作区。以 Windows Xshell / Xftp 的�
 - SFTP 双栏浏览、路径收藏、筛选排序、隐藏文件、上传下载与递归目录、进度、两项并发、受校验的续传。
 - 文件夹创建、改名、删除确认、权限修改、2 MiB 以内 UTF-8 远程文本编辑与保存冲突检查。
 
-完整实现与验证范围见 [功能清单](docs/FEATURES.md)，最新 UI 与包内验证见 [0.1.1 验证记录](docs/VALIDATION-0.1.1.md)，首版协议与传输验证见 [R1 验证记录](docs/VALIDATION.md)。
+完整实现与验证范围见 [功能清单](docs/FEATURES.md)，最新修复与包内验证见 [0.1.2 验证记录](docs/VALIDATION-0.1.2.md)，界面验证见 [0.1.1 验证记录](docs/VALIDATION-0.1.1.md)，首版协议与传输验证见 [R1 验证记录](docs/VALIDATION.md)。
+
+### 0.1.2 目录颜色可读性修复
+
+终端启用 4.5:1 最低文字对比度调整，改善 `ls` 中蓝字绿底等低对比度目录名，尤其是 `chmod 777` 后常见的目录背景标记。调整作用于显示的文字颜色，保留远端背景色、原始 ANSI 输出和日志。普通文字的调整遵循 xterm 的规则；暗淡文字和部分装饰字形沿用其特殊处理。
 
 ### 0.1.1 界面调整
 
@@ -65,6 +69,7 @@ pnpm build
 pnpm smoke
 pnpm test:ui
 pnpm test:chrome
+pnpm test:contrast
 pnpm package:mac
 pnpm package:dmg
 ```

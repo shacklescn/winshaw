@@ -20,7 +20,8 @@ function TerminalSurface({ connection, settings, visible, api, onInput, onSearch
   useEffect(() => {
     const node = container.current!;
     const item = entry(connection.id);
-    const terminal = new Terminal({ fontFamily: '"SFMono-Regular", "SF Mono", Menlo, Monaco, Consolas, monospace', fontSize: settings.fontSize, lineHeight: 1.22, cursorBlink: true, cursorStyle: 'block', scrollback: 20000, allowProposedApi: false, theme: terminalTheme(settings.theme), macOptionIsMeta: true, convertEol: false });
+    // Keep colored directory names readable against server-supplied ANSI backgrounds.
+    const terminal = new Terminal({ fontFamily: '"SFMono-Regular", "SF Mono", Menlo, Monaco, Consolas, monospace', fontSize: settings.fontSize, lineHeight: 1.22, cursorBlink: true, cursorStyle: 'block', scrollback: 20000, allowProposedApi: false, theme: terminalTheme(settings.theme), minimumContrastRatio: 4.5, macOptionIsMeta: true, convertEol: false });
     const fit = new FitAddon(); const search = new SearchAddon();
     terminal.loadAddon(fit); terminal.loadAddon(search); terminal.loadAddon(new WebLinksAddon());
     terminal.open(node); item.terminal = terminal; item.search = search;
