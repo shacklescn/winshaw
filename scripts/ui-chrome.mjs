@@ -14,12 +14,14 @@ try{
   await app.evaluate(({dialog},log)=>{dialog.showMessageBox=async()=>({response:1,checkboxChecked:false});dialog.showSaveDialog=async()=>({canceled:false,filePath:log});},path.join(profile,'terminal.log'));
   const page=await app.firstWindow();page.setDefaultTimeout(15000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await waitUntil(()=>page.evaluate(()=>!!window.winshaw),'preload');
-  const menubar=page.getByRole('menubar',{name:'应用菜单'});await menubar.waitFor({timeout:2000});
+  await page.getByRole('button',{name:'应用菜单',exact:true}).click();
+  const menubar=page.getByRole('menubar',{name:'应用菜单分组'});
+  const openGroup=async name=>{if(await page.getByRole('button',{name:'应用菜单',exact:true}).getAttribute('aria-expanded')!=='true')await page.getByRole('button',{name:'应用菜单',exact:true}).click();await menubar.getByText(name,{exact:true}).click();};await menubar.waitFor({timeout:2000});
   for(const name of ['文件','编辑','查看','工具','标签','窗口','帮助'])assert.equal(await menubar.getByText(name,{exact:true}).count(),1);
-  await menubar.getByText('帮助',{exact:true}).click();
+  await openGroup('帮助');
   await page.getByRole('menuitem',{name:/关于 winshaw/}).click();
   await page.getByRole('dialog').waitFor();await page.keyboard.press('Escape');
-  await menubar.getByText('文件',{exact:true}).click();
+  await openGroup('文件');
   await page.getByRole('menuitem',{name:/新建.*会话/}).click();
   await page.getByRole('dialog').getByLabel('会话名称',{exact:true}).fill('menu input focus');
   await page.keyboard.press('Escape');
@@ -49,8 +51,8 @@ try{
   assert.equal((await page.evaluate(()=>window.winshaw.bootstrap())).connections.find(c=>c.id===id).status,'ready');
   const theme=(await page.evaluate(()=>window.winshaw.bootstrap())).state.settings.theme;
   if(theme!=='light')await page.getByRole('button',{name:'切换浅色主题',exact:true}).click();
-  await page.screenshot({path:path.join(artifacts,'winshaw-xshell8-light.png')});
-  await page.getByRole('button',{name:'切换深色主题',exact:true}).click();await page.screenshot({path:path.join(artifacts,'winshaw-xshell8-dark.png')});
+  await page.screenshot({path:path.join(artifacts,'winshaw-modern-chrome-light.png')});
+  await page.getByRole('button',{name:'切换深色主题',exact:true}).click();await page.screenshot({path:path.join(artifacts,'winshaw-modern-chrome-dark.png')});
   await address.fill('SSH 界面验收');await address.press('Enter');await page.getByRole('dialog').getByText('连接认证',{exact:true}).waitFor();await page.keyboard.press('Escape');
   assert.deepEqual(errors,[]);
   console.log('PASS: classic menus and focus, session-pane toggle preserving SSH, address prefill and saved-session route, snippet load without execution, light/dark screenshots');

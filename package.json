@@ -1,6 +1,6 @@
 {
   "name": "winshaw",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "description": "SSH terminal and SFTP workspace for macOS",
   "private": true,
   "type": "module",
@@ -19,6 +19,7 @@
     "test:shortcuts": "node --import tsx scripts/mac-shortcuts.mjs",
     "test:key-path": "node --import tsx scripts/key-path.mjs",
     "test:font": "node --import tsx scripts/font-shortcuts.mjs",
+    "test:ai": "node --import tsx scripts/ai-workspace.mjs",
     "start": "electron .",
     "package:mac": "pnpm build && node scripts/package.mjs arm64",
     "package:intel": "pnpm build && node scripts/package.mjs x64",

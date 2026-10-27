@@ -13,6 +13,19 @@ function entry(id: string) { let item = registry.get(id); if (!item) { item = { 
 export function writeTerminal(id: string, data: string) { const item = entry(id); if (item.terminal) item.terminal.write(data); else { item.backlog.push(data); if (item.backlog.length > 2000) item.backlog.shift(); } }
 export function disposeTerminal(id: string) { registry.delete(id); }
 export function fitTerminals() { for (const value of registry.values()) value.fit?.(); }
+export function terminalSnapshot(id: string, source: 'selection' | 'recent'): string {
+  const terminal = registry.get(id)?.terminal;
+  if (!terminal) return '';
+  if (source === 'selection') return terminal.getSelection().slice(-12000);
+  const buffer = terminal.buffer.active;
+  const lines: string[] = [];
+  let length = 0;
+  for (let index = Math.min(buffer.length - 1, buffer.baseY + buffer.cursorY); index >= 0 && length < 12000; index--) {
+    const text = buffer.getLine(index)?.translateToString(true) || '';
+    lines.push(text); length += text.length + 1;
+  }
+  return lines.reverse().join('\n').slice(-12000);
+}
 const terminalTheme = (_theme: Settings['theme']) => ({ background: '#283033', foreground: '#e3e5e5', cursor: '#19ed19', selectionBackground: '#397caa', black: '#1d2528', red: '#ee7775', green: '#6bdb80', yellow: '#e1d17c', blue: '#50a9ed', magenta: '#bc92d8', cyan: '#6acbd3', white: '#e3e5e5', brightBlack: '#899296', brightRed: '#ff9693', brightGreen: '#9ae8a7', brightYellow: '#f6e4a1', brightBlue: '#8ac5f3', brightMagenta: '#dab6ef', brightCyan: '#a0e5e6', brightWhite: '#ffffff' });
 
 function TerminalSurface({ connection, settings, visible, api, onInput, onSearch, focused, onFocus }: { connection: ConnectionInfo; settings: Settings; visible: boolean; api: WinshawAPI; onInput: (id: string, data: string) => void; onSearch: () => void; focused: boolean; onFocus: () => void }) {

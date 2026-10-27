@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { AppEvent, WinshawAPI } from '../shared/types';
 const invoke=(method:string,...args:unknown[])=>ipcRenderer.invoke(`winshaw:${method}`,...args);
 const api:WinshawAPI={
+  aiConfig:()=>invoke('aiConfig'),saveAIConfig:config=>invoke('saveAIConfig',config),
+  askAI:request=>invoke('askAI',request),cancelAI:id=>invoke('cancelAI',id),
   bootstrap:()=>invoke('bootstrap'),
   saveSession:(s,c)=>invoke('saveSession',s,c),deleteSession:id=>invoke('deleteSession',id),
   saveSettings:s=>invoke('saveSettings',s),saveSnippets:s=>invoke('saveSnippets',s),saveBookmarks:b=>invoke('saveBookmarks',b),

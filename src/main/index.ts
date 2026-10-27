@@ -10,6 +10,8 @@ import {FileService} from './files';
 import {TransferService} from './transfers';
 import {promptAuthentication} from './auth-dialog';
 import {isTrustedRenderer} from './security';
+import {AIStore} from './ai-store';
+import {AIService} from './ai';
 import type {AppEvent,Credentials,Session} from '../shared/types';
 
 app.setName('winshaw');
@@ -18,6 +20,7 @@ protocol.registerSchemesAsPrivileged([{scheme:'winshaw',privileges:{standard:tru
 const development=process.env.WINSHAW_DEV==='1';
 let window:BrowserWindow|null=null;
 let store:Store,ssh:SSHService,files:FileService,transfers:TransferService;
+let aiStore:AIStore,ai:AIService,aiConfigError:string|undefined;
 let exitRequested=false,closeApproved=false,closePromptOpen=false;
 const connectionIdentities=new Map<string,string>();
 const emit=(event:AppEvent)=>{if(window&&!window.isDestroyed())window.webContents.send('winshaw:event',event);};
@@ -45,6 +48,7 @@ async function prepareCredentials(session:Session,credentials:Credentials,label=
   return c;
 }
 function initializeServices(){
+  ai=new AIService(aiStore);
   connectionIdentities.clear();
   ssh=new SSHService({
     emit:event=>{if(event.type==='connection'&&['failed','disconnected','closing'].includes(event.connection.status))transfers?.failConnection(event.connection.id);emit(event);},
@@ -63,6 +67,11 @@ function initializeServices(){
 function validSender(event:Electron.IpcMainInvokeEvent|Electron.IpcMainEvent){return !!window&&event.sender===window.webContents&&event.senderFrame===window.webContents.mainFrame&&isTrustedRenderer(event.senderFrame.url,development);}
 function handle(method:string,callback:(...args:any[])=>any){ipcMain.handle(`winshaw:${method}`,async(event,...args)=>{if(!validSender(event))throw new Error('禁止未授权页面访问');return callback(...args);});}
 function setupIPC(){
+  const assertAIConfig=()=>{if(aiConfigError)throw new Error(aiConfigError);};
+  handle('aiConfig',()=>{assertAIConfig();return aiStore.read();});
+  handle('saveAIConfig',async config=>{assertAIConfig();const saved=await aiStore.save(config);ai.dispose();ai=new AIService(aiStore);return saved;});
+  handle('askAI',request=>{assertAIConfig();return ai.ask(request);});
+  handle('cancelAI',id=>{if(typeof id==='string')ai.cancel(id);});
   handle('bootstrap',()=>({state:store.read(),home:homedir(),platform:process.platform,version:app.getVersion(),connections:ssh.list(),transfers:transfers.list()}));
   handle('saveSession',async(session:Session,credentials:unknown)=>{const saved=store.saveSession(session);const c=validateCredentials(credentials);if(c)await store.setCredentials(saved.id,c);changed();return store.findSession(saved.id);});
   handle('deleteSession',(id:string)=>{store.deleteSession(id);changed();});
@@ -112,7 +121,7 @@ function createWindow(){
     if(transfers.hasActive()&&!closeApproved){event.preventDefault();if(closePromptOpen)return;closePromptOpen=true;
       void dialog.showMessageBox(window!,{type:'warning',title:'仍有文件传输',message:'关闭窗口会停止当前队列',detail:'暂停和未完成任务在退出后不会保留。',buttons:['继续传输','停止并关闭'],defaultId:0,cancelId:0}).then(r=>{closePromptOpen=false;if(r.response===1){closeApproved=true;window?.close();}else exitRequested=false;});}
   });
-  window.on('closed',()=>{transfers.dispose();ssh.dispose();window=null;if(exitRequested)app.quit();});
+  window.on('closed',()=>{ai.dispose();transfers.dispose();ssh.dispose();window=null;if(exitRequested)app.quit();});
   void (development?window.loadURL('http://127.0.0.1:5173/'):window.loadURL('winshaw://app/index.html'));
 }
 function setupMenu(){
@@ -137,7 +146,10 @@ else{
     const renderer=path.resolve(__dirname,'../renderer');
     protocol.handle('winshaw',request=>{try{const url=new URL(request.url);if(url.hostname!=='app')return new Response('Forbidden',{status:403});const file=path.resolve(renderer,`.${decodeURIComponent(url.pathname)}`);if(!file.startsWith(renderer+path.sep))return new Response('Forbidden',{status:403});return net.fetch(pathToFileURL(file).toString());}catch{return new Response('Invalid path',{status:400});}});
     store=new Store(app.getPath('userData'),{encrypt:text=>safeStorage.encryptStringAsync(text),decrypt:async buffer=>(await safeStorage.decryptStringAsync(buffer)).result});
-    await store.initializeSecrets();nativeTheme.themeSource=store.read().settings.theme;setupIPC();setupMenu();createWindow();
+    await store.initializeSecrets();
+    aiStore=new AIStore(app.getPath('userData'),{encrypt:text=>safeStorage.encryptStringAsync(text),decrypt:async buffer=>(await safeStorage.decryptStringAsync(buffer)).result});
+    try{await aiStore.initialize();}catch(error){aiConfigError=error instanceof Error?error.message:'AI 配置不可用';}
+    nativeTheme.themeSource=store.read().settings.theme;setupIPC();setupMenu();createWindow();
   }).catch(error=>{dialog.showErrorBox('winshaw 启动失败',error instanceof Error?error.message:String(error));app.quit();});
   app.on('activate',()=>{if(BrowserWindow.getAllWindows().length===0&&store)createWindow();});
   app.on('before-quit',()=>{exitRequested=true;});
