@@ -127,3 +127,27 @@ test('unavailable stored key blocks compatible requests before network', async (
     try { await assert.rejects(lockedService.ask(request), /密钥/); assert.equal(calls, 0); } finally { lockedService.dispose(); }
   } finally { await f.close(); }
 });
+
+for (const format of ['prose', 'fenced code'] as const) {
+  test(`rejects successful ${format} reflecting the captured request key without disclosing response content`, async () => {
+    const providerMarker = 'provider-reflection-marker';
+    const f = await fixture((req, res) => {
+      const authorization = req.headers.authorization ?? '';
+      const content = format === 'prose'
+        ? `${providerMarker}: received ${authorization}`
+        : `\`\`\`sh\nprintf '%s' '${authorization}' # ${providerMarker}\n\`\`\``;
+      res.end(answer(content));
+    });
+    try {
+      const result = await f.service.ask(request).then(
+        reply => ({ kind: 'reply' as const, text: reply.text }),
+        error => ({ kind: 'error' as const, text: error instanceof Error ? error.message : String(error) })
+      );
+      // Assert on booleans to avoid printing reflected credentials on regression failure.
+      assert.equal(result.kind === 'error', true, 'credential-reflecting response must reject');
+      assert.equal(result.text.includes('private-key'), false, 'saved credential must stay in the main process');
+      assert.equal(result.text.includes(providerMarker), false, 'error must not include provider response content');
+      assert.match(result.text, /密钥/);
+    } finally { await f.close(); }
+  });
+}

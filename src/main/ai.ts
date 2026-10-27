@@ -64,6 +64,7 @@ export class AIService {
       if (typeof content !== 'string') throw new AIError('AI 服务返回格式无效');
       if (!content.trim()) throw new AIError('AI 服务返回了空回答');
       if (content.length > 32000) throw new AIError('AI 回答超过 32,000 字符限制');
+      if (secret && content.includes(secret)) throw new AIError('AI 回答包含 API 密钥，已阻止显示，请检查服务后重试');
       return { id: request.id, text: content };
     };
     try { return await Promise.race([operation(), cancelled]); }
