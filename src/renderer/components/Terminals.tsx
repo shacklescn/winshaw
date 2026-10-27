@@ -6,6 +6,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import { ArrowDown, ArrowUp, Search, X, Radio, Send, Plus, Trash2, Code2, Save, Columns2 } from 'lucide-react';
 import type { ConnectionInfo, Settings, Snippet, WinshawAPI } from '../../shared/types';
 import { Button, ErrorMessage, Field, IconButton, Modal, errorText, uid } from './ui';
+import { hasAppModifier } from '../shortcuts';
 
 const registry = new Map<string, { terminal?: Terminal; backlog: string[]; search?: SearchAddon; fit?: () => void }>();
 function entry(id: string) { let item = registry.get(id); if (!item) { item = { backlog: [] }; registry.set(id, item); } return item; }
@@ -30,7 +31,7 @@ function TerminalSurface({ connection, settings, visible, api, onInput, onSearch
     item.fit = fitNow;
     const observer = new ResizeObserver(fitNow); observer.observe(node);
     const dataSubscription = terminal.onData(data => { if (latest.current.connection.status === 'ready') latest.current.onInput(connection.id, data); });
-    terminal.attachCustomKeyEventHandler(event => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') { if (event.type === 'keydown') latest.current.onSearch(); return false; } return true; });
+    terminal.attachCustomKeyEventHandler(event => { if (hasAppModifier(event) && event.key.toLowerCase() === 'f') { if (event.type === 'keydown') latest.current.onSearch(); return false; } return true; });
     const focus = () => latest.current.onFocus(); node.addEventListener('focusin', focus);
     fitNow();
     return () => { observer.disconnect(); dataSubscription.dispose(); node.removeEventListener('focusin', focus); terminal.dispose(); if (registry.get(connection.id) === item) { item.terminal = undefined; item.fit = undefined; item.search = undefined; } };

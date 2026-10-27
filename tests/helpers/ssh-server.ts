@@ -1,21 +1,35 @@
 import ssh2, { type Connection } from 'ssh2';
 const { Server, utils } = ssh2;
 import { generateKeyPairSync } from 'node:crypto';
-import { mkdtemp, rm, realpath, lstat, stat, readdir, open, rename, unlink, mkdir, rmdir, chmod, utimes, readlink } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { mkdtemp, rm, realpath, lstat, stat, readdir, open, rename, unlink, mkdir, rmdir, chmod, utimes, readlink, readFile } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { StringDecoder } from 'node:string_decoder';
 
-export interface TestServerOptions { port?: number; keyboardInteractive?: boolean; passphrase?: string; keyType?: 'rsa' | 'ed25519' | 'ec'; onAuth?: () => void; }
+export interface TestServerOptions { port?: number; keyboardInteractive?: boolean; passphrase?: string; keyType?: 'rsa' | 'ed25519' | 'ec'; privateKey?: string; onAuth?: () => void; }
+
+const execFileAsync = promisify(execFile);
+async function ed25519FixtureKey(passphrase = ''): Promise<string> {
+  const directory = await mkdtemp(path.join(tmpdir(), 'winshaw-ed25519-'));
+  const keyPath = path.join(directory, 'identity');
+  try {
+    // ssh2 1.17's generator strips real leading zero bytes from Ed25519 public
+    // keys, producing malformed keys about 1/256 times. Use OpenSSH to create
+    // valid fixture data; keep the app's real key parser and authentication.
+    await execFileAsync('/usr/bin/ssh-keygen', ['-q', '-t', 'ed25519', '-a', '16', '-N', passphrase, '-f', keyPath]);
+    return await readFile(keyPath, 'utf8');
+  } finally { await rm(directory, { recursive: true, force: true }); }
+}
 
 /** A loopback-only fixture. Its SFTP namespace is confined to a disposable directory. */
 export async function startTestServer(options: TestServerOptions = {}) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'winshaw-ssh-')));
   const encryption: ssh2.utils.KeyPairOptions = options.passphrase ? { cipher: 'aes256-ctr', passphrase: options.passphrase, rounds: 16 } : {};
-  const keyOptions = options.keyType === 'ec' ? utils.generateKeyPairSync('ecdsa', { bits: 256, ...encryption }) : options.keyType === 'ed25519' ? utils.generateKeyPairSync('ed25519', encryption) : utils.generateKeyPairSync('rsa', { bits: 2048, ...encryption });
-  const privateKey = keyOptions.private;
+  const privateKey = options.privateKey ?? (options.keyType === 'ed25519' ? await ed25519FixtureKey(options.passphrase) : options.keyType === 'ec' ? utils.generateKeyPairSync('ecdsa', { bits: 256, ...encryption }).private : utils.generateKeyPairSync('rsa', { bits: 2048, ...encryption }).private);
   const hostKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs1', format: 'pem' });
   const parsedKeys = utils.parseKey(privateKey, options.passphrase);
   if (parsedKeys instanceof Error) throw parsedKeys;

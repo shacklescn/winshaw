@@ -1,12 +1,12 @@
 # winshaw
 
-macOS 上的 SSH 终端与 SFTP 文件工作区。以 Windows Xshell / Xftp 的工作流程为对标，当前版本为 **0.1.2 · R1**，界面采用 Xshell 8 风格的紧凑菜单、工具栏、地址栏与会话树，保留 winshaw 自定义图标。
+macOS 上的 SSH 终端与 SFTP 文件工作区。以 Windows Xshell / Xftp 的工作流程为对标，当前版本为 **0.1.3 · R1**，界面采用 Xshell 8 风格的紧凑菜单、工具栏、地址栏与会话树，保留 winshaw 自定义图标。
 
 ## 运行
 
 - 系统：macOS 13 或以上，Apple Silicon（M 系列）。当前在本机 arm64 系统构建和验证；尚未在所有最低版本系统上实测。
-- 应用：`release/0.1.2/mac-arm64/winshaw.app`。
-- 安装镜像：`release/winshaw-0.1.2-arm64.dmg`；打开后将 winshaw 拖到 Applications。
+- 应用：`release/0.1.3/mac-arm64/winshaw.app`。
+- 安装镜像：`release/winshaw-0.1.3-arm64.dmg`；打开后将 winshaw 拖到 Applications。
 - 不需要另外安装 Node.js、Python 或 Xcode 即可运行打包应用。
 - 将应用复制到“应用程序”目录后打开。当前采用本地 ad-hoc 签名，未做 Apple Developer ID 签名与公证，属于本地测试版本。
 
@@ -22,7 +22,14 @@ macOS 上的 SSH 终端与 SFTP 文件工作区。以 Windows Xshell / Xftp 的�
 - SFTP 双栏浏览、路径收藏、筛选排序、隐藏文件、上传下载与递归目录、进度、两项并发、受校验的续传。
 - 文件夹创建、改名、删除确认、权限修改、2 MiB 以内 UTF-8 远程文本编辑与保存冲突检查。
 
-完整实现与验证范围见 [功能清单](docs/FEATURES.md)，最新修复与包内验证见 [0.1.2 验证记录](docs/VALIDATION-0.1.2.md)，界面验证见 [0.1.1 验证记录](docs/VALIDATION-0.1.1.md)，首版协议与传输验证见 [R1 验证记录](docs/VALIDATION.md)。
+完整实现与验证范围见 [功能清单](docs/FEATURES.md)，最新修复与包内验证见 [0.1.3 验证记录](docs/VALIDATION-0.1.3.md)，目录颜色验证见 [0.1.2 验证记录](docs/VALIDATION-0.1.2.md)，界面验证见 [0.1.1 验证记录](docs/VALIDATION-0.1.1.md)，首版协议与传输验证见 [R1 验证记录](docs/VALIDATION.md)。
+
+### 0.1.3 macOS 关闭操作与私钥路径
+
+- `⌘W` 关闭当前对话框或当前标签。终端分屏时关闭正在操作的那一侧，保留其他连接；关闭最后一个标签后回到开始页。
+- `⇧⌘W` 或红色窗口按钮关闭窗口；macOS 上应用保留在后台，点击 Dock 图标重新打开窗口。`⌘Q` 退出整个应用。
+- 关闭标签保留传输确认；远程编辑器保留未保存提示。Mac 上 `Ctrl+F/N/K` 继续传给 shell，应用快捷键使用 Command。
+- 私钥认证可手动填写本机绝对路径，例如 `/Users/yourname/.ssh/id_ed25519`，也可点击右侧文件夹按钮从本地选择；路径随会话保存。
 
 ### 0.1.2 目录颜色可读性修复
 
@@ -50,6 +57,8 @@ macOS 上的 SSH 终端与 SFTP 文件工作区。以 Windows Xshell / Xftp 的�
 
 开发需要 Node.js 24、pnpm 11 和 macOS。依赖使用锁文件固定。
 
+集成测试使用 macOS 自带的 `ssh-keygen`、`ssh-agent` 和 `ssh-add`，测试密钥仅用于本机 loopback 服务；打包应用不需要安装这些开发依赖。
+
 ```sh
 pnpm install --frozen-lockfile
 pnpm setup:electron
@@ -70,6 +79,8 @@ pnpm smoke
 pnpm test:ui
 pnpm test:chrome
 pnpm test:contrast
+pnpm test:shortcuts
+pnpm test:key-path
 pnpm package:mac
 pnpm package:dmg
 ```

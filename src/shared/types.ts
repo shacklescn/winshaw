@@ -45,7 +45,7 @@ export type AppEvent =
   | { type: 'transfer'; task: TransferTask }
   | { type: 'transfer-removed'; id: string }
   | { type: 'state'; state: AppState }
-  | { type: 'menu'; action: 'new-session' | 'files' | 'terminal' | 'search' };
+  | { type: 'menu'; action: 'new-session' | 'files' | 'terminal' | 'search' | 'close-tab' };
 export interface ImportResult { sessions: Session[]; warnings: string[] }
 export interface Bootstrap { state: AppState; home: string; platform: string; version: string; connections: ConnectionInfo[]; transfers: TransferTask[] }
 export interface WinshawAPI {

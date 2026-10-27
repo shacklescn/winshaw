@@ -116,9 +116,15 @@ function createWindow(){
   void (development?window.loadURL('http://127.0.0.1:5173/'):window.loadURL('winshaw://app/index.html'));
 }
 function setupMenu(){
-  const send=(action:'new-session'|'files'|'terminal'|'search')=>()=>emit({type:'menu',action});
+  const send=(action:Extract<AppEvent,{type:'menu'}>['action'])=>()=>emit({type:'menu',action});
   const template:Electron.MenuItemConstructorOptions[]=[{label:'winshaw',submenu:[{role:'about'},{type:'separator'},{role:'services'},{type:'separator'},{role:'hide'},{role:'hideOthers'},{role:'unhide'},{type:'separator'},{role:'quit'}]},
-    {label:'文件',submenu:[{label:'新建会话',accelerator:'CmdOrCtrl+N',click:send('new-session')},{label:'终端工作区',accelerator:'CmdOrCtrl+1',click:send('terminal')},{label:'文件工作区',accelerator:'CmdOrCtrl+2',click:send('files')},{type:'separator'},{role:'close'}]},
+    {label:'文件',submenu:[{label:'新建会话',accelerator:'CmdOrCtrl+N',click:send('new-session')},{label:'终端工作区',accelerator:'CmdOrCtrl+1',click:send('terminal')},{label:'文件工作区',accelerator:'CmdOrCtrl+2',click:send('files')},{type:'separator'},
+      {label:'关闭当前标签',accelerator:'CmdOrCtrl+W',click:(_item,focusedWindow)=>{
+        const target=focusedWindow||BrowserWindow.getFocusedWindow();
+        if(target&&target!==window)target.close();
+        else if(target===window)emit({type:'menu',action:'close-tab'});
+      }},
+      {label:'关闭窗口',role:'close',accelerator:'CmdOrCtrl+Shift+W'}]},
     {label:'编辑',submenu:[{role:'undo'},{role:'redo'},{type:'separator'},{role:'cut'},{role:'copy'},{role:'paste'},{role:'selectAll'},{label:'终端查找',accelerator:'CmdOrCtrl+F',click:send('search')}]},
     {label:'显示',submenu:[{role:'reload'},{role:'togglefullscreen'}]},
     {label:'窗口',submenu:[{role:'minimize'},{role:'zoom'},{role:'front'}]}];

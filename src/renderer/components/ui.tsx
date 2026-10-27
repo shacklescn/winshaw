@@ -6,7 +6,14 @@ export function Button({ children, onClick, title, disabled, tone = '', classNam
   return <button type={type} className={`button ${tone} ${className}`} onClick={onClick} title={title} disabled={disabled}>{children}</button>;
 }
 export function IconButton({ children, label, onClick, disabled, active = false }: { children: ReactNode; label: string; onClick: () => void; disabled?: boolean; active?: boolean }) {
-  return <button className={`icon-button ${active ? 'active' : ''}`} aria-label={label} title={label} onClick={onClick} disabled={disabled}>{children}</button>;
+  return <button type="button" className={`icon-button ${active ? 'active' : ''}`} aria-label={label} title={label} onClick={onClick} disabled={disabled}>{children}</button>;
+}
+export function requestCloseDialog(): boolean {
+  const dialogs = document.querySelectorAll('[role="dialog"]');
+  const top = dialogs.item(dialogs.length - 1);
+  if (!top) return false;
+  top.dispatchEvent(new Event('winshaw:close-dialog'));
+  return true;
 }
 export function Modal({ title, children, onClose, wide = false }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -25,8 +32,11 @@ export function Modal({ title, children, onClose, wide = false }: { title: strin
         else if (!event.shiftKey && document.activeElement === nodes.at(-1)) { event.preventDefault(); nodes[0]?.focus(); }
       }
     };
+    const node = ref.current!;
+    const requestClose = () => closeRef.current();
+    node.addEventListener('winshaw:close-dialog', requestClose);
     document.addEventListener('keydown', key);
-    return () => { document.removeEventListener('keydown', key); previous?.focus(); };
+    return () => { node.removeEventListener('winshaw:close-dialog', requestClose); document.removeEventListener('keydown', key); previous?.focus(); };
   }, []);
   return <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}><div ref={ref} role="dialog" aria-modal="true" aria-label={title} className={`modal ${wide ? 'wide' : ''}`}><header><h2>{title}</h2><IconButton label="关闭对话框" onClick={onClose}><X size={17}/></IconButton></header>{children}</div></div>;
 }
