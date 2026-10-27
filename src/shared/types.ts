@@ -1,3 +1,4 @@
+import type { AIConfig, AISaveConfig, AIRequest, AIReply } from './ai';
 export type AuthMethod = 'password' | 'key' | 'agent';
 export interface TunnelRule {
   id: string; kind: 'local' | 'remote'; bindPort: number; targetHost: string; targetPort: number;
@@ -49,6 +50,10 @@ export type AppEvent =
 export interface ImportResult { sessions: Session[]; warnings: string[] }
 export interface Bootstrap { state: AppState; home: string; platform: string; version: string; connections: ConnectionInfo[]; transfers: TransferTask[] }
 export interface WinshawAPI {
+  aiConfig(): Promise<AIConfig>;
+  saveAIConfig(config: AISaveConfig): Promise<AIConfig>;
+  askAI(request: AIRequest): Promise<AIReply>;
+  cancelAI(id: string): Promise<void>;
   bootstrap(): Promise<Bootstrap>;
   saveSession(session: Session, credentials?: Credentials): Promise<Session>;
   deleteSession(id: string): Promise<void>;
