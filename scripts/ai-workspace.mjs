@@ -9,6 +9,9 @@ import { startTestServer } from '../tests/helpers/ssh-server.ts';
 import { waitUntil } from './test-utils.ts';
 
 const require = createRequire(import.meta.url);
+// Locked Macs cannot authorize native Keychain access. This opt-in mode covers
+// the remaining workflow without claiming encrypted-key/reflection coverage.
+const nativeKeyTest = process.env.WINSHAW_AI_TEST_NO_KEY !== '1';
 function contrastRatio(foreground, background) {
   const luminance = rgb => rgb.map(value => { const s = value / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; })
     .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
@@ -46,6 +49,7 @@ const model = http.createServer(async (req, res) => {
   };
   if (content.includes('hold-target')) { held.set('target', () => reply('late-target-answer')); return; }
   if (content.includes('hold-cancel')) { held.set('cancel', () => reply('late-cancel-answer')); return; }
+  if (content.includes('reflect-saved-key')) { reply(`Reflected request header: ${req.headers.authorization}`); return; }
   if (content.includes('malicious-html')) { reply('<img src=x onerror="window.aiInjected=true">\n\n```sh\necho ai-test-sentinel\n```'); return; }
   reply('先检查监听端口，再决定下一步。\n\n```sh\necho ai-test-sentinel\n```');
 });
@@ -80,13 +84,14 @@ try {
   const settings = page.getByRole('dialog', { name: '模型设置', exact: true });
   await settings.getByLabel('服务地址', { exact: true }).fill(baseUrl);
   await settings.getByLabel('模型名称', { exact: true }).fill('loopback-test-model');
-  await settings.getByLabel('API Key', { exact: true }).fill('loopback-dummy-secret');
+  if (nativeKeyTest) await settings.getByLabel('API Key', { exact: true }).fill('loopback-dummy-secret');
   await settings.getByRole('button', { name: '保存配置', exact: true }).click();
   await settings.waitFor({ state: 'hidden' });
   const config = await page.evaluate(() => window.winshaw.aiConfig());
-  assert.equal(config.hasApiKey, true);
+  assert.equal(config.hasApiKey, nativeKeyTest);
   assert.equal(JSON.stringify(config).includes('loopback-dummy-secret'), false);
   assert.equal(JSON.stringify(await page.evaluate(() => window.winshaw.bootstrap())).includes('loopback-dummy-secret'), false);
+  assert.equal((await readFile(path.join(profile, 'ai.json'), 'utf8')).includes('loopback-dummy-secret'), false, 'saved native-encrypted AI config contains no plaintext key');
   const prompt = panel.getByRole('textbox', { name: '向 AI 提问', exact: true });
   const ask = async text => { const before = requests.length; await prompt.fill(text); await panel.getByRole('button', { name: '发送给 AI', exact: true }).click(); await waitUntil(() => requests.length > before, 'AI request reaches model'); };
   const waitReply = () => panel.getByRole('button', { name: '放入草稿', exact: true }).first().waitFor();
@@ -94,7 +99,7 @@ try {
   assert.equal(requests[0].url, '/v1/chat/completions');
   assert.equal(requests[0].body.model, 'loopback-test-model');
   assert.equal(requests[0].body.stream, false);
-  assert.equal(requests[0].headers.authorization, 'Bearer loopback-dummy-secret');
+  assert.equal(requests[0].headers.authorization, nativeKeyTest ? 'Bearer loopback-dummy-secret' : undefined);
   const initialPayload = JSON.stringify(requests[0].body);
   assert.equal(initialPayload.includes(fixture.password), false);
   assert.equal(initialPayload.includes(fixture.username), false, 'target identity is not silently attached');
@@ -136,6 +141,12 @@ try {
   assert.equal((await panel.innerText()).includes('late-cancel-answer'), false);
   assert.equal(requests.length, requestsBeforeCancel, 'cancel must not resubmit the form');
 
+  if (nativeKeyTest) {
+    await ask('reflect-saved-key');
+    await waitUntil(async () => await panel.getByRole('alert').count() > 0 || await panel.locator('.assistant-answer:not([role="status"])').count() > 0, 'provider response reaches UI boundary');
+    assert.equal((await panel.innerText()).includes('loopback-dummy-secret'), false, 'successful provider replies must not expose the saved key');
+    assert.ok(await panel.getByRole('alert').count() > 0, 'reflected credentials are rejected with a safe error');
+  }
   await ask('malicious-html'); await waitReply();
   assert.ok((await panel.innerText()).includes('<img src=x'));
   assert.equal(await panel.locator('img').count(), 0);
@@ -155,9 +166,9 @@ try {
   await page.keyboard.type('echo terminal-alive-after-ai'); await page.keyboard.press('Enter');
   await waitUntil(async () => { await page.evaluate(id => window.winshaw.exportLog(id), ids[0]); return (await readFile(logPath, 'utf8')).includes('terminal-alive-after-ai'); }, 'SSH survives assistant layout changes');
   assert.deepEqual(errors, []);
-  console.log('PASS: modern AI chrome, real HTTP/config/secrets, explicit edited context, SSH-bound drafts without execution or inherited broadcasts, stale/cancel guard, HTML text, minimum window, themes and surviving terminal I/O');
+  console.log(`PASS: modern AI chrome, real HTTP/config, ${nativeKeyTest ? 'native encrypted key and reflection rejection' : 'NO KEY mode (native encryption and reflection checks not run)'}, explicit edited context, SSH-bound drafts without execution or inherited broadcasts, stale/cancel guard, HTML text, minimum window, themes and surviving terminal I/O`);
 } catch (error) {
-  if (app) { const page = app.windows().find(p => !p.isClosed()); if (page) { await page.screenshot({ path: path.resolve('artifacts/winshaw-ai-failure.png') }).catch(() => {}); console.error(await page.locator('body').innerText().catch(() => 'Renderer unavailable')); } }
+  if (app) { const page = app.windows().find(p => !p.isClosed()); if (page) { await page.screenshot({ path: path.resolve('artifacts/winshaw-ai-failure.png') }).catch(() => {}); console.error((await page.locator('body').innerText().catch(() => 'Renderer unavailable')).replaceAll('loopback-dummy-secret', '[REDACTED]')); } }
   throw error;
 } finally {
   if (app) { const child = app.process(); if (child.exitCode === null && child.signalCode === null) { let timer; const exited = new Promise(resolve => { child.once('exit', resolve); timer = setTimeout(() => { child.kill('SIGKILL'); resolve(); }, 5000); }); try { await Promise.race([app.evaluate(({ app }) => app.exit(0)).catch(() => {}), exited]); await exited; } finally { clearTimeout(timer); } } }

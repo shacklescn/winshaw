@@ -1,12 +1,12 @@
 # winshaw
 
-macOS 上的 SSH 终端与 SFTP 文件工作区。以 Windows Xshell / Xftp 的工作流程为对标，当前版本为 **0.1.4 · R1**，界面采用 Xshell 8 风格的紧凑菜单、工具栏、地址栏与会话树，保留 winshaw 自定义图标。
+macOS 上的 SSH 终端、SFTP 文件工作区与 AI 助手。当前版本为 **0.2.0 · Mac 清爽**，采用清晰的会话栏、多标签工作区和可收起的右侧 AI 面板，保留 winshaw 自定义图标。
 
 ## 运行
 
 - 系统：macOS 13 或以上，Apple Silicon（M 系列）。当前在本机 arm64 系统构建和验证；尚未在所有最低版本系统上实测。
-- 应用：`release/0.1.4/mac-arm64/winshaw.app`。
-- 安装镜像：`release/winshaw-0.1.4-arm64.dmg`；打开后将 winshaw 拖到 Applications。
+- 应用：`release/0.2.0/mac-arm64/winshaw.app`。
+- 安装镜像：`release/winshaw-0.2.0-arm64.dmg`；打开后将 winshaw 拖到 Applications。
 - 不需要另外安装 Node.js、Python 或 Xcode 即可运行打包应用。
 - 将应用复制到“应用程序”目录后打开。当前采用本地 ad-hoc 签名，未做 Apple Developer ID 签名与公证，属于本地测试版本。
 
@@ -21,8 +21,21 @@ macOS 上的 SSH 终端与 SFTP 文件工作区。以 Windows Xshell / Xftp 的�
 - 保持缓冲的多标签终端、双终端分屏、搜索、主题和字号、日志导出、多行输入、显式广播目标、命令片段。
 - SFTP 双栏浏览、路径收藏、筛选排序、隐藏文件、上传下载与递归目录、进度、两项并发、受校验的续传。
 - 文件夹创建、改名、删除确认、权限修改、2 MiB 以内 UTF-8 远程文本编辑与保存冲突检查。
+- AI 命令建议、报错解释和日志分析；主动附加可编辑终端片段，复制回答或放入命令草稿，再选择目标发送。
 
-完整实现与验证范围见 [功能清单](docs/FEATURES.md)，最新修复与包内验证见 [0.1.4 验证记录](docs/VALIDATION-0.1.4.md)，Mac 关闭操作与私钥路径验证见 [0.1.3 验证记录](docs/VALIDATION-0.1.3.md)，目录颜色验证见 [0.1.2 验证记录](docs/VALIDATION-0.1.2.md)，界面验证见 [0.1.1 验证记录](docs/VALIDATION-0.1.1.md)，首版协议与传输验证见 [R1 验证记录](docs/VALIDATION.md)。
+完整实现与验证范围见 [功能清单](docs/FEATURES.md)，最新 UI、AI 与包内验证见 [0.2.0 验证记录](docs/VALIDATION-0.2.0.md)，字号快捷键见 [0.1.4 验证记录](docs/VALIDATION-0.1.4.md)，Mac 关闭操作与私钥路径见 [0.1.3 验证记录](docs/VALIDATION-0.1.3.md)，目录颜色见 [0.1.2 验证记录](docs/VALIDATION-0.1.2.md)。
+
+### 0.2.0 Mac 清爽与 AI 助手
+
+标题栏集中快速连接、主题、侧栏和 AI 开关；原七组应用命令收进工作区的“应用菜单”。会话栏、标签、表单与文件工作区统一字号、留白和深浅主题。窄窗口下，AI 面板覆盖右侧区域，可从面板顶部关闭；终端缓冲和连接始终保留。
+
+点击右上角“AI 助手”→首次显示的“配置模型”，或面板右上角齿轮“模型设置”，填写服务商提供的基础地址（Base URL）、模型 ID，以及按服务要求填写 API Key。客户端向基础地址追加 `/chat/completions`，使用兼容 Chat Completions 的非流式文本接口。配置默认地址为 `https://api.openai.com/v1`，模型名称由你填写。远程地址仅接受 HTTPS；本机回环地址可用 HTTP。
+
+本地 Ollama 选择“Ollama（本地）”，默认地址为 `http://127.0.0.1:11434/v1`，填写本机已安装模型名称。模型运行与服务准备好后再提问；Ollama 模式不发送 API Key。
+
+AI 只提交你输入的问题和主动附加、预览后的上下文。可附加选区或最近输出，编辑后再提交；切换目标、取消或关闭面板会停止当前请求。shell 命令可放入组合输入，先检查内容，再明确选择发送目标；以前的广播选择会清空。问题上限 4,000、上下文 12,000、回答 32,000 字符，等待上限 90 秒。对话与上下文在本次界面内存中使用。
+
+本轮验证使用临时 HTTP 模型服务和真实 loopback SSH/SFTP；真实服务商和具体模型仍需使用你自己的配置验证。
 
 ### 0.1.4 终端字号快捷键
 
@@ -54,6 +67,9 @@ macOS 上的 SSH 终端与 SFTP 文件工作区。以 Windows Xshell / Xftp 的�
 - `state.json`：会话、命令片段、书签和外观设置；不写入密码或私钥内容。
 - `secrets.json`：仅在选择保存凭据后写入，使用 Electron safeStorage 调用 macOS 的安全存储机制加密。
 - `hosts.json`：已确认的主机指纹。
+- `ai.json`：AI 服务地址、模型名和经过 safeStorage 加密的 API Key；接口只返回是否已保存密钥。更换服务地址或类型时，需明确替换或移除已保存密钥。
+
+安全存储不可用时不会改用明文，也不会覆盖原加密密钥。若已有密钥无法解密，界面会提示重新保存密钥；Mac 锁定或出现系统钥匙串授权时，需要先在系统中完成解锁或授权。
 
 密码默认只用于当前连接。私钥在主进程从你选择的路径读取。会话导出不会导出保存的密码、私钥口令或私钥内容。终端日志包含远端输出，导出前请留意其中的业务信息。
 
@@ -86,9 +102,12 @@ pnpm test:contrast
 pnpm test:shortcuts
 pnpm test:key-path
 pnpm test:font
+pnpm test:ai
 pnpm package:mac
 pnpm package:dmg
 ```
+
+`pnpm test:ai` 默认包含原生加密密钥与回答反射检查，需要可访问系统钥匙串。`WINSHAW_AI_TEST_NO_KEY=1 pnpm test:ai` 仅验证不保存密钥的 AI 工作流，会明确报告未运行这两项检查，不能替代完整测试。
 
 `pnpm package:mac` 优先复用本机已安装的 arm64 Electron 运行时，生成应用并做本地 ad-hoc 签名和严格校验。`pnpm package:intel` 提供 Intel 构建入口；当前未交付或验证 Intel 包。
 
