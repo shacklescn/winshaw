@@ -27,6 +27,7 @@
 
 - 最终全量测试为 120 通过、0 失败、0 跳过；类型检查与 `git diff --check` 通过。
 - `pnpm package:dmg` 和 `hdiutil verify` 通过，镜像为 137638349 字节。交付到原工作区的副本 SHA-256 与当前构建一致。现有 Vite 体积建议及 hdiutil 弃用提示未影响构建或校验。
+- 只读挂载最终 DMG 后，内含应用的严格签名校验通过；主程序、app.asar 和 Info.plist 与已测试应用的 SHA-256 一致，Applications 链接存在。
 
 包内测试均设置 `WINSHAW_APP=.../release/0.3.0/mac-arm64/winshaw.app/Contents/MacOS/winshaw`。原工作区旧版应用和 0.2.1 镜像保留。
 
@@ -39,3 +40,9 @@
 - 应用：`release/0.3.0/mac-arm64/winshaw.app`；安装镜像：`release/winshaw-0.3.0-arm64.dmg`。
 - 镜像 SHA-256：`12eb37962a0c358793410cbb46b4511f27142ee83630d5b5108ec8c2ae554e83`。
 - Apple Silicon、macOS 13+ 本地测试版本；未做 Developer ID 签名/公证，未验证 Intel 包和所有最低系统版本。
+
+## 发布核对
+
+2026-10-28 已发布 [GitHub Releases v0.3.0](https://github.com/shacklescn/winshaw/releases/tag/v0.3.0)，设为最新正式版本。标签对应源码提交 `83f5d605901c056ad28d37ffd7a69abdf551b2d9`；此后的文档提交只补充发布证据，不改变包内代码。
+
+发布前上传草稿并核对两个附件，发布后再次读取 GitHub API：镜像 137638349 字节，SHA-256 为上述值；`SHA256SUMS` 为90字节，SHA-256 为 `33ba4fa50c61c1cf051b7b176879960319fe1d16ed6128508b7487ada9b938a3`。均处于 uploaded 状态，GitHub 计算的 digest 与本地一致。旧版 v0.2.1 及安装包保留。

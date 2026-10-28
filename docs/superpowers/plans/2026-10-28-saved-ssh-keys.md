@@ -17,7 +17,7 @@
 - [x] Task2 auth/reference: `src/main/ssh.ts`, `src/main/store.ts`, `tests/ssh.test.ts`, `tests/store.test.ts`。可选 hook `resolveSavedKey(id:string):Promise<{privateKey:string;passphrase?:string}>`；auth key且savedKeyId走hook、不回退；显式credentials.passphrase优先，并把有效口令加入现有错误净化集合。Store允许savedKeyId但校验ID/来源二选一；JSON导入清引用并提示。真实SSH目标与独立跳板Key测试、旧路径回归，先RED后GREEN。
 - [x] Task3 UI: 新建 `src/renderer/components/KeyManager.tsx`，修改SessionForm和追加专用CSS。`KeyManager({api,sessions,onClose})`；对应 shared/ssh-keys 合同。列表/导入文件或粘贴/口令勾选/更名/删除保护/导出；只处理公开响应。SessionForm拉取元数据、来源切换清理旧字段、可嵌套打开管理并返回刷新；saved模式不展示每会话保存口令，缺失引用可修复。
 - [x] Task4 root integration: shared contracts先固定，main/preload、App入口与saved模式认证分流。Key库初始化失败隔离；native导出对话框取消不写、可信IPC和引用保护。真实Electron RED/GREEN：保存Key、重启、移走源文件仍可登录、两会话引用、删除保护、导出原字节/0600、无材料泄漏、加密口令提示/取消、旧模式保留。
-- [ ] Independent scoped task/whole integration review; fix findings. Full tests/typecheck/build, final arm64 package and relevant real UI/SSH/SFTP/AI regressions, sign/DMG/checksum. Update README/features/validation; commit and upload matching source and v0.3.0 Releases under existing user authorization, keep previous version intact.
+- [x] Independent scoped task/whole integration review; fix findings. Full tests/typecheck/build, final arm64 package and relevant real UI/SSH/SFTP/AI regressions, sign/DMG/checksum. Update README/features/validation; commit and upload matching source and v0.3.0 Releases under existing user authorization, keep previous version intact.
 
 ## Execution
 
