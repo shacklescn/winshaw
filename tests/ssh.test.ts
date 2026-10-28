@@ -71,7 +71,8 @@ test('saved key passphrase is used only when no explicit passphrase is supplied'
   const ssh=service(events,{resolveSavedKey:async()=>({privateKey:server.privateKey,passphrase})});t.after(()=>ssh.dispose());
   await assert.rejects(ssh.connect(sessionFor(server,{auth:'key',savedKeyId:'saved-encrypted-key'}),{passphrase:''}));
   assert.equal(JSON.stringify(events).includes(passphrase),false);
-  assert.equal(JSON.stringify(events).includes(server.privateKey),false);
+  assert.equal(JSON.stringify(events).includes('PRIVATE KEY'),false);
+  assert.equal(JSON.stringify(events).includes(server.privateKey.split(/\r?\n/)[1]),false);
 });
 
 test('missing or unavailable saved keys fail closed without file fallback or secret errors', async t => {
@@ -83,11 +84,12 @@ test('missing or unavailable saved keys fail closed without file fallback or sec
   const sentinel='resolver-private-passphrase';const events:AppEvent[]=[];
   const unavailable=service(events,{resolveSavedKey:async()=>{throw new Error(`${sentinel}\n${server.privateKey}`);}});t.after(()=>unavailable.dispose());
   await assert.rejects(unavailable.connect(sessionFor(server,{auth:'key',savedKeyId:'locked-key',privateKeyPath:keyPath})),error=>{
-    const message=String(error);assert.equal(message.includes(sentinel),false);assert.equal(message.includes(server.privateKey),false);return /saved|保存/i.test(message);
+    const message=String(error);assert.equal(message.includes(sentinel),false);assert.equal(message.includes('PRIVATE KEY'),false);assert.equal(message.includes(server.privateKey.split(/\r?\n/)[1]),false);return /saved|保存/i.test(message);
   });
   assert.equal(authentications,0);
   assert.equal(JSON.stringify(events).includes(sentinel),false);
-  assert.equal(JSON.stringify(events).includes(server.privateKey),false);
+  assert.equal(JSON.stringify(events).includes('PRIVATE KEY'),false);
+  assert.equal(JSON.stringify(events).includes(server.privateKey.split(/\r?\n/)[1]),false);
 });
 
 test('saved keys for target and jump resolve independently without legacy session passphrases', async t => {
