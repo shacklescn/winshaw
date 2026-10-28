@@ -1,6 +1,6 @@
 # winshaw 0.2.0 — Mac 清爽与 AI 助手
 
-日期：2026-10-27，Asia/Shanghai。基线 `bffb9eb`（0.1.4），分支 `codex/modern-mac-ai`，应用源码最终修复为 `9f73bee`。实现位于独立 managed worktree，原工作区和已有应用进程未被替换。
+日期：2026-10-27，补验日期：2026-10-28，Asia/Shanghai。基线 `bffb9eb`（0.1.4），分支 `codex/modern-mac-ai`，应用源码最终修复为 `9f73bee`。实现位于独立 managed worktree，原工作区和已有应用进程未被替换。
 
 ## 交付内容
 
@@ -17,15 +17,16 @@ API Key 独立使用 safeStorage 加密保存，公开配置只返回 `hasApiKey
 - 源码构建的 `test:chrome`、`test:ui`、`test:contrast`、`test:font`、`test:shortcuts`、`smoke`：通过。
 - 最终 `.app` 的 `test:chrome`、`smoke`、`test:font`、`test:shortcuts`：通过。覆盖真实 loopback SSH/SFTP、文件内容、远程编辑、标签与分屏、广播、菜单焦点、主题、配置持久化、字号及关闭保护。
 - 最终 `.app` 的 `WINSHAW_AI_TEST_NO_KEY=1 pnpm test:ai`：通过。使用实际 HTTP 模型测试服务和真实 loopback SSH；覆盖显式上下文及编辑后提交、草稿不执行和广播清空、目标切换及取消无晚到回答、HTML 按文本、1060×700 和深浅主题、面板开合后终端仍可输入。此模式不保存密钥，不包含原生加密和密钥反射界面检查。
+- 2026-10-28 最终 `.app` 的默认完整 `pnpm test:ai`：通过，退出码 0。包含原生 safeStorage 加密密钥保存、公开配置与 bootstrap 无明文密钥、`ai.json` 无明文、真实 HTTP Authorization，以及成功回答反射密钥时的界面拒绝；同时重复通过上述全部 AI 工作流检查。
 - `pnpm package:dmg`、`hdiutil verify`、SHA-256 核对：通过。
 
 最终包测试指向 `release/0.2.0/mac-arm64/winshaw.app/Contents/MacOS/winshaw`。所有网络与密钥均为临时本机测试资料，没有连接生产服务器或使用真实云端 API Key。macOS 关闭快捷键回归调用实际注册的原生 MenuItem；CDP 合成按键不等同于物理键盘经过 Cocoa 的完整路径，范围沿用 0.1.3 验证记录。
 
-## 待完成的原生钥匙串检查
+## 原生钥匙串补验
 
-完整 `pnpm test:ai` 默认会保存临时 dummy key、核对 `ai.json` 无明文，并通过真实 HTTP 回答验证密钥反射被拒绝。最终包运行到“保存配置”时未能完成；系统 UI 工具明确报告 Mac 已锁定，需要用户手动解锁。没有代填系统密码或绕过安全存储。
+2026-10-27 完整 `pnpm test:ai` 在最终包“保存配置”处因 Mac 锁定未能完成。2026-10-28 用户手动解锁后，使用同一最终包重跑默认完整测试并通过，保存临时 dummy key、落盘无明文与密钥反射拒绝均已验证。没有代填系统密码或绕过安全存储。
 
-此前 `4e5e729` 源码构建的完整 AI 工作流（含真实 safeStorage 保存）已经通过；新增反射回归在旧构建上复现失败，`9f73bee` 的服务层真实 HTTP 测试已通过。但这不能替代最终包的完整原生密钥测试，该项仍待解锁后重跑。
+新增反射回归此前已在旧构建上复现失败，`9f73bee` 的服务层真实 HTTP 测试通过；本次补验确认同一修复在最终包的 IPC/界面边界也通过。原钥匙串验证阻塞已解除，没有剩余的锁定相关待验项。应用和 DMG 未修改，原镜像及交付副本的 SHA-256 均再次核对一致，应用严格签名校验通过。
 
 ```sh
 WINSHAW_APP="/Users/wenxiang.qin/.codex/worktrees/modern-mac-ai/Winshaw/release/0.2.0/mac-arm64/winshaw.app/Contents/MacOS/winshaw" pnpm test:ai
@@ -36,7 +37,7 @@ WINSHAW_APP="/Users/wenxiang.qin/.codex/worktrees/modern-mac-ai/Winshaw/release/
 - 主进程配置/HTTP 服务、界面外框、AI 面板分别做独立审查；之后审查了整个分支及组合行为。
 - 浅色次级文字和广播提示对比度不足已修复。18 组计算检查均达到 4.5:1，最低浅色 4.80、深色 4.85。
 - 真实 Electron 检查发现取消按钮状态切换会复用为提交按钮，导致原生表单再次提交。增加不同 React key 后，由失败的 2 次请求/1 次取消变为 1 次请求/1 次取消且不显示晚到回答；最终包回归通过。
-- 最终审查发现成功回答可反射 Authorization 密钥。`9f73bee` 在 IPC 返回前拒绝该回答，新增正文与代码块两项失败后通过的回归；独立复审确认问题已解决，无新 P1/P2。最终包原生密钥界面 GREEN 仍待上节条件满足。
+- 最终审查发现成功回答可反射 Authorization 密钥。`9f73bee` 在 IPC 返回前拒绝该回答，新增正文与代码块两项失败后通过的回归；独立复审确认问题已解决，无新 P1/P2。2026-10-28 最终包原生密钥与界面回归已通过。
 - 说明文档另经只读核对，修正模型设置入口、地址限制和当前测试边界。
 
 ## 文件与限制

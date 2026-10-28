@@ -63,10 +63,10 @@
 - [x] Run typecheck, all unit/integration tests, build, relevant real UI/chrome/AI/font/mac-shortcut/contrast and smoke. Inspect 1440×940 plus 1060×700 light/dark screenshots.
 - [x] Final independent review with diff/report files; resolve findings. Build/sign/verify app, run focused final-package tests, make/verify DMG+checksum, update README and validation record, commit and attach final artifact paths.
 
-- [ ] Mac 手动解锁后，最终 `.app` 重跑默认 `pnpm test:ai` 的原生密钥保存与回答反射界面检查。当前不保存密钥模式已通过，完整测试因系统锁定未完成；详见 `docs/VALIDATION-0.2.0.md`。
+- [x] 2026-10-28 用户手动解锁后，最终 `.app` 重跑默认 `pnpm test:ai`：原生密钥保存、回答反射界面检查及完整 AI 工作流通过；详见 `docs/VALIDATION-0.2.0.md`。
 
 ## Execution record
 
 User chose Mac 清爽 after interactive preview. Implementation proceeds under that authorization; no duplicate design/implementation-method confirmation. Proactive parallel delegation uses disjoint ownership and frozen contracts to avoid shared-file conflicts. Worktree created and attached via native tool; original checkout and running app remain untouched.
 
-0.2.0 app and DMG built, strictly signed and checksum verified. All 81 tests/typecheck passed. Source regression and final packaged chrome/smoke/font/mac-shortcut suites passed. Final packaged no-key AI workflow passed. Native Keychain save on final package awaits manual Mac unlock; no full-package key GREEN claimed. Review findings, evidence and limitations are recorded in docs/VALIDATION-0.2.0.md.
+0.2.0 app and DMG built, strictly signed and checksum verified. All 81 tests/typecheck passed. Source regression and final packaged chrome/smoke/font/mac-shortcut suites passed. Final packaged no-key AI workflow passed. On 2026-10-28, after the user manually unlocked the Mac, the final package passed the full default AI workflow including native Keychain save and reflected-key rejection. The unchanged DMG and delivered copy have matching SHA-256; strict app signing verification passed again. Review findings, evidence and limitations are recorded in docs/VALIDATION-0.2.0.md.
