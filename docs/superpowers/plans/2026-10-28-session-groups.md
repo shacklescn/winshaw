@@ -29,4 +29,4 @@
 
 0.2.1 completed: Store92/92 total tests, typecheck, source group/chrome and final-package group/shortcuts/font/full-AI/smoke all passed. Independent review and narrow rereview resolved group validation, IME and sidebar state findings. App signed, DMG verified; SHA recorded in docs/VALIDATION-0.2.1.md.
 
-- [ ] Follow-up explicitly requested by user: upload finished code to https://github.com/shacklescn/winshaw. Remote configured; HTTPS has no local credentials, SSH public-key auth also unavailable. Preparing official GitHub CLI device authorization while local delivery completes; never store account passwords in project or Git.
+- [x] Follow-up explicitly requested by user: upload finished code to https://github.com/shacklescn/winshaw. User completed official GitHub CLI device authorization; account confirmed as shacklescn with keyring storage. Existing private repository was empty. Pushed verified 0.2.1 source and history to its default main branch without force or changing visibility; no account passwords were written to project files or Git history.
