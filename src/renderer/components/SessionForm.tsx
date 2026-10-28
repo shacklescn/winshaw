@@ -2,14 +2,16 @@ import { useState } from 'react';
 import { FolderOpen, Plus, Trash2, ShieldCheck, ChevronDown } from 'lucide-react';
 import type { Credentials, Session, WinshawAPI } from '../../shared/types';
 import { Button, ErrorMessage, Field, IconButton, Modal, Spinner, errorText, uid } from './ui';
+import { GroupPicker } from './GroupPicker';
 
-export function SessionForm({ initial, prefill, sessions, api, onClose, onSaved }: { initial?: Session; prefill?: Partial<Session>; sessions: Session[]; api: WinshawAPI; onClose: () => void; onSaved: (session: Session, connect: boolean) => void }) {
+export function SessionForm({ initial, prefill, sessions, groups = [], api, onClose, onSaved }: { initial?: Session; prefill?: Partial<Session>; sessions: Session[]; groups?: string[]; api: WinshawAPI; onClose: () => void; onSaved: (session: Session, connect: boolean) => void }) {
   const [session, setSession] = useState<Session>(initial ? structuredClone(initial) : { id: uid(), name: '', group: '我的服务器', host: '', port: 22, username: '', auth: 'password', favorite: false, color: '#72d9bb', tags: [], keepalive: 30, remotePath: '.', tunnels: [], ...prefill });
   const [secret, setSecret] = useState('');
   const [remember, setRemember] = useState(false);
   const [advanced, setAdvanced] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const groupNames = [...new Set([...groups, ...sessions.map(item => item.group), initial?.group || '', prefill?.group || '', '我的服务器'].filter(Boolean))];
   const patch = (value: Partial<Session>) => setSession(current => ({ ...current, ...value }));
   const save = async (connect: boolean) => {
     const privateKeyPath = session.privateKeyPath?.trim();
@@ -30,7 +32,7 @@ export function SessionForm({ initial, prefill, sessions, api, onClose, onSaved 
   const chooseKey = async () => { try { const paths = await api.pickPath('key'); if (paths[0]) patch({ privateKeyPath: paths[0] }); } catch (reason) { setError(errorText(reason)); } };
   return <Modal title={initial ? '编辑会话' : '新建 SSH 会话'} onClose={() => { if (!busy) onClose(); }} wide><form onSubmit={event => { event.preventDefault(); void save(false); }}><div className="modal-body session-form">
     <div className="form-intro"><span className="intro-icon"><ShieldCheck size={21}/></span><div><strong>SSH 连接设置</strong><p>首次连接时核对服务器的 SHA256 指纹。</p></div></div>
-    <div className="form-grid"><Field label="会话名称"><input required value={session.name} onChange={event => patch({ name: event.target.value })} placeholder="例如：生产环境 · Web"/></Field><Field label="分组"><input value={session.group} list="session-groups" onChange={event => patch({ group: event.target.value })}/><datalist id="session-groups">{[...new Set(sessions.map(item => item.group))].map(group => <option key={group} value={group}/>)}</datalist></Field></div>
+    <div className="form-grid"><Field label="会话名称"><input required value={session.name} onChange={event => patch({ name: event.target.value })} placeholder="例如：生产环境 · Web"/></Field><GroupPicker value={session.group} groups={groupNames} onChange={group => patch({ group })}/></div>
     <div className="form-grid host-grid"><Field label="主机地址"><input required value={session.host} onChange={event => patch({ host: event.target.value })} placeholder="192.168.1.10 / example.com" autoCapitalize="none" spellCheck={false}/></Field><Field label="端口"><input type="number" min={1} max={65535} required value={session.port} onChange={event => patch({ port: Number(event.target.value) })}/></Field></div>
     <div className="form-grid"><Field label="用户名"><input required value={session.username} onChange={event => patch({ username: event.target.value })} placeholder="root" autoCapitalize="none" spellCheck={false}/></Field><Field label="认证方式"><select value={session.auth} onChange={event => { patch({ auth: event.target.value as Session['auth'] }); setSecret(''); }}><option value="password">密码 / 交互认证</option><option value="key">私钥文件</option><option value="agent">SSH Agent</option></select></Field></div>
     {session.auth === 'key' && <Field label="私钥文件路径" hint="可输入本机绝对路径，例如 /Users/yourname/.ssh/id_ed25519，也可点击右侧按钮浏览。"><div className="input-action"><input aria-label="私钥文件路径" value={session.privateKeyPath || ''} onChange={event => patch({ privateKeyPath: event.target.value })} placeholder="输入绝对路径或浏览选择私钥" autoCapitalize="none" spellCheck={false}/><IconButton label="选择私钥" onClick={() => void chooseKey()}><FolderOpen size={17}/></IconButton></div></Field>}
