@@ -111,6 +111,15 @@ export class Store {
   read():AppState {const state=structuredClone(this.state);for(const s of state.sessions)s.hasSavedSecret=!!this.encrypted[s.id];return state;}
   findSession(id:string){return this.read().sessions.find(s=>s.id===id);}
   saveSession(input:unknown):Session {
+    if(input&&typeof input==='object'){
+      const supplied=input as Record<string,unknown>;
+      if(supplied.group!==undefined){
+        if(typeof supplied.group!=='string'||/[\x00-\x1f\x7f]/.test(supplied.group))throw new Error('分组名称无效');
+        const group=supplied.group.trim();
+        if(group.length>120)throw new Error('分组名称不能超过 120 个字符');
+        input={...supplied,group};
+      }
+    }
     const session=normalizeSession(input);const all=this.state.sessions.filter(s=>s.id!==session.id).concat(session);
     if(session.jumpSessionId){const jump=all.find(s=>s.id===session.jumpSessionId);if(!jump)throw new Error('跳板会话不存在');if(jump.jumpSessionId)throw new Error('首版仅支持单级跳板');}
     if(all.some(s=>s.jumpSessionId===session.id) && session.jumpSessionId) throw new Error('首版不支持多级或循环跳板');

@@ -109,6 +109,30 @@ test('saving sessions registers groups and deleting the final session preserves 
   } finally {rmSync(dir,{recursive:true,force:true});}
 });
 
+test('saving a session rejects explicit invalid groups instead of silently moving it elsewhere', () => {
+  const dir=mkdtempSync(join(tmpdir(),'winshaw-groups-'));
+  try {
+    const store=new Store(dir);store.saveSession(sample);
+    const before=store.read();const persisted=readFileSync(join(dir,'state.json'),'utf8');
+    for(const group of [null,7,{},[], 'x'.repeat(121),'bad\nname','bad\u007fname','\t']) {
+      assert.throws(()=>store.saveSession({...sample,group}));
+      assert.deepEqual(store.read(),before);
+      assert.equal(readFileSync(join(dir,'state.json'),'utf8'),persisted);
+    }
+  } finally {rmSync(dir,{recursive:true,force:true});}
+});
+
+test('session group saving validates the trimmed name while preserving empty and legacy defaults', () => {
+  const dir=mkdtempSync(join(tmpdir(),'winshaw-groups-'));
+  try {
+    const store=new Store(dir);
+    assert.equal(store.saveSession({...sample,group:`  ${'x'.repeat(120)}  `}).group,'x'.repeat(120));
+    assert.equal(store.saveSession({...sample,group:'  '}).group,'');
+    assert.equal(store.saveSession({...sample,group:undefined}).group,'默认分组');
+    assert.equal(normalizeSession({...sample,group:'x'.repeat(121)}).group,'默认分组','legacy loading remains compatible');
+  } finally {rmSync(dir,{recursive:true,force:true});}
+});
+
 test('renaming and deleting groups move sessions while preserving credentials and references', async () => {
   const dir=mkdtempSync(join(tmpdir(),'winshaw-groups-'));
   const codec=secretCodec();
