@@ -1,12 +1,12 @@
 # winshaw
 
-macOS 上的 SSH 终端、SFTP 文件工作区与 AI 助手。当前版本为 **0.2.0 · Mac 清爽**，采用清晰的会话栏、多标签工作区和可收起的右侧 AI 面板，保留 winshaw 自定义图标。
+macOS 上的 SSH 终端、SFTP 文件工作区与 AI 助手。当前版本为 **0.2.1 · Mac 清爽**，采用清晰的会话栏、多标签工作区和可收起的右侧 AI 面板，保留 winshaw 自定义图标。
 
 ## 运行
 
 - 系统：macOS 13 或以上，Apple Silicon（M 系列）。当前在本机 arm64 系统构建和验证；尚未在所有最低版本系统上实测。
-- 应用：`release/0.2.0/mac-arm64/winshaw.app`。
-- 安装镜像：`release/winshaw-0.2.0-arm64.dmg`；打开后将 winshaw 拖到 Applications。
+- 应用：`release/0.2.1/mac-arm64/winshaw.app`。
+- 安装镜像：`release/winshaw-0.2.1-arm64.dmg`；打开后将 winshaw 拖到 Applications。
 - 不需要另外安装 Node.js、Python 或 Xcode 即可运行打包应用。
 - 将应用复制到“应用程序”目录后打开。当前采用本地 ad-hoc 签名，未做 Apple Developer ID 签名与公证，属于本地测试版本。
 
@@ -23,7 +23,15 @@ macOS 上的 SSH 终端、SFTP 文件工作区与 AI 助手。当前版本为 **
 - 文件夹创建、改名、删除确认、权限修改、2 MiB 以内 UTF-8 远程文本编辑与保存冲突检查。
 - AI 命令建议、报错解释和日志分析；主动附加可编辑终端片段，复制回答或放入命令草稿，再选择目标发送。
 
-完整实现与验证范围见 [功能清单](docs/FEATURES.md)，最新 UI、AI 与包内验证见 [0.2.0 验证记录](docs/VALIDATION-0.2.0.md)，字号快捷键见 [0.1.4 验证记录](docs/VALIDATION-0.1.4.md)，Mac 关闭操作与私钥路径见 [0.1.3 验证记录](docs/VALIDATION-0.1.3.md)，目录颜色见 [0.1.2 验证记录](docs/VALIDATION-0.1.2.md)。
+完整实现与验证范围见 [功能清单](docs/FEATURES.md)，分组交互见 [0.2.1 验证记录](docs/VALIDATION-0.2.1.md)，UI、AI 与包内验证见 [0.2.0 验证记录](docs/VALIDATION-0.2.0.md)，字号快捷键见 [0.1.4 验证记录](docs/VALIDATION-0.1.4.md)，Mac 关闭操作与私钥路径见 [0.1.3 验证记录](docs/VALIDATION-0.1.3.md)，目录颜色见 [0.1.2 验证记录](docs/VALIDATION-0.1.2.md)。
+
+### 0.2.1 分组选择与右键菜单
+
+新建或编辑 SSH 会话时，点击“分组”输入框或右侧箭头即可展开全部分组，不受当前文字、侧栏搜索或收藏筛选限制；也可以直接输入新名称。支持方向键和 Enter 选择，Escape 先关闭下拉，中文输入法确认不触发选择。
+
+在左侧会话树空白处右键，可新建会话、新建目录（分组）、导入会话或展开/收起全部分组。在分组标题上右键可在该组内新建会话、重命名或删除分组。删除分组需要确认，对应会话会移到“未分组”，配置和凭据保留。
+
+分组是本机的单层会话目录；空分组可独立保存，重启和 JSON 导入导出均保留。名称最多 120 字，不能包含控制字符；重名创建会提示处理。隐藏再打开侧栏会保留本次搜索、筛选和折叠状态。
 
 ### 0.2.0 Mac 清爽与 AI 助手
 
@@ -64,7 +72,7 @@ AI 只提交你输入的问题和主动附加、预览后的上下文。可附�
 
 配置默认位于 `~/Library/Application Support/winshaw/`：
 
-- `state.json`：会话、命令片段、书签和外观设置；不写入密码或私钥内容。
+- `state.json`：会话、独立分组目录、命令片段、书签和外观设置；不写入密码或私钥内容。
 - `secrets.json`：仅在选择保存凭据后写入，使用 Electron safeStorage 调用 macOS 的安全存储机制加密。
 - `hosts.json`：已确认的主机指纹。
 - `ai.json`：AI 服务地址、模型名和经过 safeStorage 加密的 API Key；接口只返回是否已保存密钥。更换服务地址或类型时，需明确替换或移除已保存密钥。
@@ -98,6 +106,7 @@ pnpm build
 pnpm smoke
 pnpm test:ui
 pnpm test:chrome
+pnpm test:groups
 pnpm test:contrast
 pnpm test:shortcuts
 pnpm test:key-path
