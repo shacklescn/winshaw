@@ -4,6 +4,7 @@ import { chmod, mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/pr
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { startTestServer } from '../tests/helpers/ssh-server.ts';
 import { waitUntil } from './test-utils.ts';
 
@@ -13,6 +14,15 @@ const profile = path.join(workspace, 'profile'); await mkdir(profile);
 const server = await startTestServer({ keyType: 'ed25519' });
 const phrase = 'fixture-vault-passphrase';
 const encryptedServer = await startTestServer({ keyType: 'rsa', passphrase: phrase });
+const jumpPhrase = 'fixture-jump-passphrase';
+const jumpServer = await startTestServer({ keyType: 'ec', passphrase: jumpPhrase });
+let modelRequest = '';
+const model = http.createServer(async (request, response) => {
+  for await (const chunk of request) modelRequest += chunk.toString();
+  response.writeHead(200, { 'content-type': 'application/json' });
+  response.end(JSON.stringify({ choices: [{ message: { content: 'Key 库故障不影响 AI' } }] }));
+});
+await new Promise(resolve => model.listen(0, '127.0.0.1', resolve));
 const keyPath = path.join(workspace, 'import-test.key'); await writeFile(keyPath, server.privateKey, { mode: 0o600 });
 let app;
 const launch = async () => {
@@ -45,8 +55,10 @@ try {
   const publicDataIsSafe = async () => {
     const text = JSON.stringify(await page.evaluate(async () => ({ keys: await window.winshaw.listSSHKeys(), bootstrap: await window.winshaw.bootstrap(), events: window.keyTestEvents })));
     assert.equal(text.includes('PRIVATE KEY'), false, 'public IPC must not return private key material'); assert.equal(text.includes(phrase), false, 'public IPC must not return a saved passphrase');
+    assert.equal(text.includes(jumpPhrase), false, 'jump passphrases stay private too');
     const disk = await readFile(path.join(profile, 'ssh-keys.json'), 'utf8');
     assert.equal(disk.includes('PRIVATE KEY'), false, 'vault file must contain encrypted private material'); assert.equal(disk.includes(phrase), false, 'vault file must contain encrypted passphrases');
+    assert.equal(disk.includes(jumpPhrase), false, 'jump passphrases are encrypted');
   };
   await page.getByRole('button', { name: 'SSH Key 管理', exact: true }).waitFor({ timeout: 2000 });
   await openManager(); await manager().getByRole('button', { name: '导入 Key', exact: true }).click();
@@ -127,6 +139,22 @@ try {
     return window.winshaw.saveSession({ ...legacy, auth: 'key', savedKeyId: value.savedKeyId });
   }, sessionValue(encryptedServer, '忽略旧会话口令', savedPhrase.id));
   assert.equal((await page.evaluate(id => window.winshaw.connect(id), remembered.id)).status, 'ready');
+  const jumpKey = await page.evaluate(({ text, passphrase }) => window.winshaw.importSSHKey({ name: '跳板独立 Key', source: { kind: 'text', text }, passphrase }), { text: jumpServer.privateKey, passphrase: jumpPhrase });
+  const jump = await page.evaluate(value => window.winshaw.saveSession(value), sessionValue(jumpServer, '双提示跳板', jumpKey.id));
+  const target = await page.evaluate(value => window.winshaw.saveSession(value), { ...sessionValue(encryptedServer, '双提示目标', askKey.id), jumpSessionId: jump.id });
+  const dualPending = page.evaluate(id => window.winshaw.connect(id).then(connection => ({ status: connection.status }), error => ({ message: error.message })), target.id);
+  for (const [name, secret] of [['双提示跳板', jumpPhrase], ['双提示目标', phrase]]) {
+    let auth;
+    await waitUntil(async () => {
+      for (const candidate of app.windows()) {
+        if (candidate === page || candidate.isClosed()) continue;
+        if (await candidate.getByRole('heading', { name: `解锁 SSH Key · ${name}`, exact: true }).count()) { auth = candidate; return true; }
+      }
+      return false;
+    }, `native prompt belongs to ${name}`);
+    await auth.locator('input[type="password"]').fill(secret); await auth.getByRole('button', { name: '继续', exact: true }).click();
+  }
+  assert.equal((await dualPending).status, 'ready', 'target and jump use independently prompted private keys and passphrases');
   const exportedSessionPath = path.join(workspace, 'sessions.json');
   await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }); dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] }); }, exportedSessionPath);
   await page.evaluate(() => window.winshaw.exportSessions());
@@ -138,5 +166,17 @@ try {
   await waitUntil(async () => !(await page.evaluate(() => window.winshaw.listSSHKeys())).some(key => key.id === removable.id), 'unreferenced Key can be removed through the manager');
   await closeManager();
   await publicDataIsSafe(); assert.deepEqual(errors, []);
-  console.log('PASS: native-encrypted Key file/paste import, session reference, restart and file independence, shared login, rename/delete safeguards, original-byte 0600 export/cancel, native phrase prompt/cancel, saved phrase and legacy isolation, no secret IPC/config/session export');
-} finally { await close(); await server.close(); await encryptedServer.close(); await rm(workspace, { recursive: true, force: true }); }
+  await page.evaluate(baseUrl => window.winshaw.saveAIConfig({ provider: 'compatible', baseUrl, model: 'vault-isolation-fixture' }), `http://127.0.0.1:${model.address().port}/v1`);
+  await close(); await writeFile(path.join(profile, 'ssh-keys.json'), '{"version":1,"keys":');
+  page = await launch(); watch();
+  const unavailable = await page.evaluate(() => window.winshaw.listSSHKeys().then(() => false, () => true)); assert.equal(unavailable, true);
+  const passwordSession = await page.evaluate(value => window.winshaw.saveSession(value), { ...sessionValue(server, '损坏库仍可密码登录', undefined), auth: 'password' });
+  assert.equal((await page.evaluate(({ id, password }) => window.winshaw.connect(id, { password }), { id: passwordSession.id, password: server.password })).status, 'ready');
+  const legacyPath = path.join(workspace, 'legacy-path.key'); await writeFile(legacyPath, server.privateKey, { mode: 0o600 });
+  const fileSession = await page.evaluate(value => window.winshaw.saveSession(value), { ...sessionValue(server, '损坏库仍可路径登录', undefined), privateKeyPath: legacyPath });
+  assert.equal((await page.evaluate(id => window.winshaw.connect(id), fileSession.id)).status, 'ready');
+  const answer = await page.evaluate(() => window.winshaw.askAI({ id: crypto.randomUUID(), mode: 'command', prompt: '确认 Key 库故障不影响 AI' }));
+  assert.equal(answer.text, 'Key 库故障不影响 AI'); assert.equal(modelRequest.includes('PRIVATE KEY'), false);
+  assert.deepEqual(errors, []);
+  console.log('PASS: native-encrypted Key file/paste import, session reference, restart and file independence, shared login, rename/delete safeguards, original-byte 0600 export/cancel, native phrase prompt/cancel, independent jump/target prompts, saved phrase and legacy isolation, no secret IPC/config/session export, corrupt-vault isolation preserving password/path SSH and real HTTP AI');
+} finally { await close(); model.closeAllConnections(); await new Promise(resolve => model.close(resolve)); await server.close(); await encryptedServer.close(); await jumpServer.close(); await rm(workspace, { recursive: true, force: true }); }
