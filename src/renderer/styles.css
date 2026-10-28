@@ -515,3 +515,32 @@ input, select, textarea { color: var(--text); background: var(--input); border: 
   .assistant-compose > textarea, .assistant-compose label > textarea { min-height: 60px; max-height: 110px; }
   .assistant-conversation { padding-top: 10px; padding-bottom: 10px; }
 }
+/* SSH Key management */
+.ssh-key-manager h3 { margin: 0 0 12px; font-size: 14px; font-weight: 600; }
+.ssh-key-intro { display: flex; align-items: flex-start; gap: 11px; padding-bottom: 15px; }
+.ssh-key-intro > svg { margin-top: 2px; color: var(--accent); }
+.ssh-key-intro strong { font-size: 13px; font-weight: 550; }
+.ssh-key-intro p { margin: 6px 0 0; color: var(--muted); font-size: 11px; }
+.ssh-key-toolbar { display: flex; align-items: center; gap: 7px; padding: 13px 0; border-top: 1px solid var(--line-soft); }
+.ssh-key-toolbar > span { color: var(--muted); font-size: 11px; }
+.ssh-key-list { display: flex; flex-direction: column; gap: 10px; }
+.ssh-key-card { min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); }
+.ssh-key-card-heading { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.ssh-key-card-heading > svg { color: var(--accent); }
+.ssh-key-card-heading strong { min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; font-weight: 550; }
+.ssh-key-card-heading > span { font-size: 11px; color: var(--muted); }
+.ssh-key-fingerprint { display: block; margin: 10px 0; color: var(--muted); font: 11px/1.7 "SFMono-Regular", Menlo, monospace; overflow-wrap: anywhere; }
+.ssh-key-card-meta { display: flex; flex-wrap: wrap; gap: 5px 13px; color: var(--muted); font-size: 11px; }
+.ssh-key-card-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; padding-top: 12px; }
+.ssh-key-card-actions .button { font-size: 11px; padding: 6px 9px; }
+.ssh-key-empty { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 30px 10px; text-align: center; color: var(--muted); }
+.ssh-key-empty > svg { color: var(--accent); }
+.ssh-key-empty strong { font-weight: 500; color: var(--text); }
+.ssh-key-empty span { font-size: 11px; }
+.ssh-key-message { color: var(--accent-text); padding: 10px 12px; background: var(--accent-dark); border-radius: 6px; font-size: 11px; }
+.ssh-key-usage { padding-left: 20px; line-height: 1.8; overflow-wrap: anywhere; }
+.session-saved-key { margin-bottom: 15px; }
+.session-saved-key-picker { display: flex; align-items: flex-start; gap: 8px; }
+.session-saved-key-picker > .field { flex: 1; margin-bottom: 0; min-width: 0; }
+.session-saved-key-picker > .button { flex-shrink: 0; margin-top: 22px; min-height: 34px; }
+.session-saved-key > p { margin: 7px 0 0; }
