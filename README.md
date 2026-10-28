@@ -1,13 +1,13 @@
 # winshaw
 
-macOS 上的 SSH 终端、SFTP 文件工作区与 AI 助手。当前版本为 **0.2.1 · Mac 清爽**，采用清晰的会话栏、多标签工作区和可收起的右侧 AI 面板，保留 winshaw 自定义图标。
+macOS 上的 SSH 终端、SFTP 文件工作区与 AI 助手。当前版本为 **0.3.0 · Mac 清爽**，新增本机 SSH Key 库，支持导入、会话复用和导出；采用清晰的会话栏、多标签工作区和可收起的右侧 AI 面板，保留 winshaw 自定义图标。
 
 ## 运行
 
 - 下载：[GitHub Releases 安装包](https://github.com/shacklescn/winshaw/releases/latest)。
 - 系统：macOS 13 或以上，Apple Silicon（M 系列）。当前在本机 arm64 系统构建和验证；尚未在所有最低版本系统上实测。
-- 应用：`release/0.2.1/mac-arm64/winshaw.app`。
-- 安装镜像：`release/winshaw-0.2.1-arm64.dmg`；打开后将 winshaw 拖到 Applications。
+- 应用：`release/0.3.0/mac-arm64/winshaw.app`。
+- 安装镜像：`release/winshaw-0.3.0-arm64.dmg`；打开后将 winshaw 拖到 Applications。
 - 不需要另外安装 Node.js、Python 或 Xcode 即可运行打包应用。
 - 将应用复制到“应用程序”目录后打开。当前采用本地 ad-hoc 签名，未做 Apple Developer ID 签名与公证，属于本地测试版本。
 
@@ -19,12 +19,23 @@ macOS 上的 SSH 终端、SFTP 文件工作区与 AI 助手。当前版本为 **
 
 - 会话分组、收藏、搜索、最近连接、复制、JSON 导入导出、基础 OpenSSH 配置导入。
 - SSH 密码、加密私钥、agent 与交互认证；主机指纹确认与变更阻断；单级跳板；本地与远程 TCP 转发。
+- 本机加密保存 SSH Key，文件或粘贴导入、多会话引用、改名与删除保护、标准私钥文件导出；保留手填路径和本地查找。
 - 保持缓冲的多标签终端、双终端分屏、搜索、主题和字号、日志导出、多行输入、显式广播目标、命令片段。
 - SFTP 双栏浏览、路径收藏、筛选排序、隐藏文件、上传下载与递归目录、进度、两项并发、受校验的续传。
 - 文件夹创建、改名、删除确认、权限修改、2 MiB 以内 UTF-8 远程文本编辑与保存冲突检查。
 - AI 命令建议、报错解释和日志分析；主动附加可编辑终端片段，复制回答或放入命令草稿，再选择目标发送。
 
-完整实现与验证范围见 [功能清单](docs/FEATURES.md)，分组交互见 [0.2.1 验证记录](docs/VALIDATION-0.2.1.md)，UI、AI 与包内验证见 [0.2.0 验证记录](docs/VALIDATION-0.2.0.md)，字号快捷键见 [0.1.4 验证记录](docs/VALIDATION-0.1.4.md)，Mac 关闭操作与私钥路径见 [0.1.3 验证记录](docs/VALIDATION-0.1.3.md)，目录颜色见 [0.1.2 验证记录](docs/VALIDATION-0.1.2.md)。
+完整实现与验证范围见 [功能清单](docs/FEATURES.md)，SSH Key 库见 [0.3.0 验证记录](docs/VALIDATION-0.3.0.md)，分组交互见 [0.2.1 验证记录](docs/VALIDATION-0.2.1.md)，UI、AI 与包内验证见 [0.2.0 验证记录](docs/VALIDATION-0.2.0.md)，字号快捷键见 [0.1.4 验证记录](docs/VALIDATION-0.1.4.md)，Mac 关闭操作与私钥路径见 [0.1.3 验证记录](docs/VALIDATION-0.1.3.md)，目录颜色见 [0.1.2 验证记录](docs/VALIDATION-0.1.2.md)。
+
+### 0.3.0 SSH Key 保存、引用与导入导出
+
+点击工作区工具栏的钥匙图标“SSH Key 管理”，或打开“应用菜单 → 工具 → SSH Key 管理”。选择“导入 Key”，填写名称，再选择本机文件或粘贴单个 OpenSSH / PEM 私钥。文件模式可以直接输入绝对路径，也可点击文件夹按钮查找。导入有口令的私钥时需填写正确口令；只有勾选“保存此 Key 的口令”才会保存口令。
+
+新建或编辑会话时，将认证方式设为私钥，“私钥来源”选择“已保存 Key”，再从下拉框选取；也可点击“管理 Key”直接导入，返回后继续选择。多个会话可引用同一 Key，导入后的原文件移走也不影响保存的副本。有口令但未保存口令时，连接会显示本次解锁窗口；跳板和目标机分别解锁各自的 Key。原有“文件路径”方式和本地查找继续可用。
+
+在管理列表中可重命名、导出或删除 Key。重命名保留会话引用；被会话引用的 Key 需先在对应会话中更换，才能删除。导出使用原生保存窗口，写出与导入时相同格式和内容的单个私钥文件，保留原有口令保护，不附带另存的口令；原来无口令的私钥导出后仍无口令。导出文件权限为 `0600`，覆盖已有文件也会设置该权限，取消则不写文件。
+
+会话 JSON 导出只包含配置和 Key 引用，不打包私钥。导入会话 JSON 时会清除 Key 引用并提示重新选择，避免在另一台 Mac 上误用同名 Key；请单独导入所需私钥后，在会话中重新选择。Key 库当前管理已有私钥，不提供生成、公钥部署、批量归档或云端同步。
 
 ### 0.2.1 分组选择与右键菜单
 
@@ -75,12 +86,13 @@ AI 只提交你输入的问题和主动附加、预览后的上下文。可附�
 
 - `state.json`：会话、独立分组目录、命令片段、书签和外观设置；不写入密码或私钥内容。
 - `secrets.json`：仅在选择保存凭据后写入，使用 Electron safeStorage 调用 macOS 的安全存储机制加密。
+- `ssh-keys.json`：SSH Key 元数据、经 safeStorage 加密的私钥副本和明确选择保存的口令。列表只显示名称、算法、指纹及口令状态；连接和导出时才解密。
 - `hosts.json`：已确认的主机指纹。
 - `ai.json`：AI 服务地址、模型名和经过 safeStorage 加密的 API Key；接口只返回是否已保存密钥。更换服务地址或类型时，需明确替换或移除已保存密钥。
 
 安全存储不可用时不会改用明文，也不会覆盖原加密密钥。若已有密钥无法解密，界面会提示重新保存密钥；Mac 锁定或出现系统钥匙串授权时，需要先在系统中完成解锁或授权。
 
-密码默认只用于当前连接。私钥在主进程从你选择的路径读取。会话导出不会导出保存的密码、私钥口令或私钥内容。终端日志包含远端输出，导出前请留意其中的业务信息。
+密码默认只用于当前连接。文件路径方式在主进程读取你选择的文件，已保存 Key 方式从本机加密库读取副本。会话导出不会导出保存的密码、私钥口令或私钥内容。Key 库不可用时会明确报错，引用登录不会改用另一把 Key；原有密码、文件路径登录和 AI 独立运行。终端日志包含远端输出，导出前请留意其中的业务信息。
 
 ## 开发与构建
 
@@ -108,6 +120,7 @@ pnpm smoke
 pnpm test:ui
 pnpm test:chrome
 pnpm test:groups
+pnpm test:keys
 pnpm test:contrast
 pnpm test:shortcuts
 pnpm test:key-path
@@ -118,6 +131,8 @@ pnpm package:dmg
 ```
 
 `pnpm test:ai` 默认包含原生加密密钥与回答反射检查，需要可访问系统钥匙串。`WINSHAW_AI_TEST_NO_KEY=1 pnpm test:ai` 仅验证不保存密钥的 AI 工作流，会明确报告未运行这两项检查，不能替代完整测试。
+
+`pnpm test:keys` 使用独立临时配置目录，验证原生安全存储、Key 导入导出和实际 loopback SSH 登录，需要可访问系统钥匙串。`WINSHAW_APP=/绝对路径/winshaw.app/Contents/MacOS/winshaw` 可将桌面回归指向打包应用。
 
 `pnpm package:mac` 优先复用本机已安装的 arm64 Electron 运行时，生成应用并做本地 ad-hoc 签名和严格校验。`pnpm package:intel` 提供 Intel 构建入口；当前未交付或验证 Intel 包。
 
