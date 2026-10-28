@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { AppEvent, WinshawAPI } from '../shared/types';
 const invoke=(method:string,...args:unknown[])=>ipcRenderer.invoke(`winshaw:${method}`,...args);
 const api:WinshawAPI={
+  listSSHKeys:()=>invoke('listSSHKeys'),importSSHKey:input=>invoke('importSSHKey',input),
+  renameSSHKey:(id,name)=>invoke('renameSSHKey',id,name),deleteSSHKey:id=>invoke('deleteSSHKey',id),exportSSHKey:id=>invoke('exportSSHKey',id),
   aiConfig:()=>invoke('aiConfig'),saveAIConfig:config=>invoke('saveAIConfig',config),
   askAI:request=>invoke('askAI',request),cancelAI:id=>invoke('cancelAI',id),
   bootstrap:()=>invoke('bootstrap'),
