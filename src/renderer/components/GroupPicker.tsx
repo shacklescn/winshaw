@@ -24,6 +24,7 @@ export function GroupPicker({ value, groups, onChange }: { value: string; groups
   }, [open, activeIndex, listId]);
 
   const keyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       if (!open) openList();
@@ -41,7 +42,7 @@ export function GroupPicker({ value, groups, onChange }: { value: string; groups
     <label htmlFor={id}>分组</label>
     <div className="group-picker-control">
       <input id={id} ref={input} role="combobox" aria-label="分组" aria-expanded={open} aria-haspopup="listbox" aria-controls={listId} aria-autocomplete="none"
-        aria-activedescendant={open && activeIndex >= 0 ? optionId(activeIndex) : undefined} autoComplete="off" spellCheck={false} placeholder="未分组，或输入新分组名称"
+        aria-activedescendant={open && activeIndex >= 0 ? optionId(activeIndex) : undefined} autoComplete="off" spellCheck={false} maxLength={120} placeholder="未分组，或输入新分组名称"
         value={value} onClick={openList} onKeyDown={keyDown} onChange={event => { onChange(event.target.value); setActiveIndex(-1); }}/>
       <button type="button" aria-label="选择分组" aria-expanded={open} aria-controls={listId} onMouseDown={event => event.preventDefault()}
         onClick={() => { input.current?.focus(); if (open) setOpen(false); else openList(); }}><ChevronDown size={16}/></button>

@@ -15,14 +15,16 @@ export function SessionForm({ initial, prefill, sessions, groups = [], api, onCl
   const patch = (value: Partial<Session>) => setSession(current => ({ ...current, ...value }));
   const save = async (connect: boolean) => {
     const privateKeyPath = session.privateKeyPath?.trim();
+    const group = session.group.trim();
     if (!session.name.trim() || !session.host.trim() || !session.username.trim()) { setError('请填写会话名称、主机地址和用户名。'); return; }
+    if (group.length > 120 || /[\x00-\x1f\x7f]/.test(group)) { setError('分组名称不能超过 120 个字符，且不能包含控制字符。'); return; }
     if (!Number.isInteger(session.port) || session.port < 1 || session.port > 65535) { setError('端口必须在 1–65535 之间。'); return; }
     if (session.auth === 'key' && !privateKeyPath) { setError('请输入或选择私钥文件路径。'); return; }
     if (session.tunnels.some(rule => !rule.targetHost.trim() || !Number.isInteger(rule.bindPort) || !Number.isInteger(rule.targetPort) || rule.bindPort < 1 || rule.bindPort > 65535 || rule.targetPort < 1 || rule.targetPort > 65535)) { setError('请检查转发规则的目标主机与端口。'); return; }
     setBusy(true); setError('');
     try {
       const credentials: Credentials | undefined = secret ? { [session.auth === 'key' ? 'passphrase' : 'password']: secret, remember } : undefined;
-      const saved = await api.saveSession({ ...session, privateKeyPath, name: session.name.trim(), host: session.host.trim(), username: session.username.trim(), group: session.group.trim(), tags: session.tags.map(tag => tag.trim()).filter(Boolean) }, credentials);
+      const saved = await api.saveSession({ ...session, privateKeyPath, name: session.name.trim(), host: session.host.trim(), username: session.username.trim(), group, tags: session.tags.map(tag => tag.trim()).filter(Boolean) }, credentials);
       // A one-time credential is reused for the immediate connection without persistence.
       if (connect && credentials) pendingCredentials.set(saved.id, credentials);
       onSaved(saved, connect);
