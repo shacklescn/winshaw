@@ -75,6 +75,9 @@ function setupIPC(){
   handle('bootstrap',()=>({state:store.read(),home:homedir(),platform:process.platform,version:app.getVersion(),connections:ssh.list(),transfers:transfers.list()}));
   handle('saveSession',async(session:Session,credentials:unknown)=>{const saved=store.saveSession(session);const c=validateCredentials(credentials);if(c)await store.setCredentials(saved.id,c);changed();return store.findSession(saved.id);});
   handle('deleteSession',(id:string)=>{store.deleteSession(id);changed();});
+  handle('createGroup',(name:string)=>{store.createGroup(name);return changed();});
+  handle('renameGroup',(name:string,nextName:string)=>{store.renameGroup(name,nextName);return changed();});
+  handle('deleteGroup',(name:string)=>{store.deleteGroup(name);return changed();});
   handle('saveSettings',settings=>{const state=store.saveSettings(settings);nativeTheme.themeSource=state.settings.theme;emit({type:'state',state});return state;});
   handle('saveSnippets',s=>{store.saveSnippets(s);return changed();});handle('saveBookmarks',b=>{store.saveBookmarks(b);return changed();});
   handle('importSessions',async(format:string)=>{

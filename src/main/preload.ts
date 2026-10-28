@@ -6,6 +6,7 @@ const api:WinshawAPI={
   askAI:request=>invoke('askAI',request),cancelAI:id=>invoke('cancelAI',id),
   bootstrap:()=>invoke('bootstrap'),
   saveSession:(s,c)=>invoke('saveSession',s,c),deleteSession:id=>invoke('deleteSession',id),
+  createGroup:name=>invoke('createGroup',name),renameGroup:(name,nextName)=>invoke('renameGroup',name,nextName),deleteGroup:name=>invoke('deleteGroup',name),
   saveSettings:s=>invoke('saveSettings',s),saveSnippets:s=>invoke('saveSnippets',s),saveBookmarks:b=>invoke('saveBookmarks',b),
   importSessions:f=>invoke('importSessions',f),exportSessions:()=>invoke('exportSessions'),
   connect:(id,c)=>invoke('connect',id,c),disconnect:id=>invoke('disconnect',id),

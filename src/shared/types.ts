@@ -13,7 +13,7 @@ export interface Credentials { password?: string; passphrase?: string; remember?
 export interface Snippet { id: string; name: string; command: string }
 export interface Bookmark { id: string; name: string; path: string; side: 'local' | 'remote'; sessionId?: string }
 export interface Settings { theme: 'dark' | 'light'; fontSize: number; localPath: string; showHidden: boolean }
-export interface AppState { version: 1; sessions: Session[]; snippets: Snippet[]; bookmarks: Bookmark[]; settings: Settings }
+export interface AppState { version: 1; sessions: Session[]; groups: string[]; snippets: Snippet[]; bookmarks: Bookmark[]; settings: Settings }
 export type ConnectionStatus = 'connecting' | 'authenticating' | 'ready' | 'disconnected' | 'failed' | 'closing';
 export interface ConnectionInfo {
   id: string; sessionId: string; name: string; host: string; username: string;
@@ -57,6 +57,9 @@ export interface WinshawAPI {
   bootstrap(): Promise<Bootstrap>;
   saveSession(session: Session, credentials?: Credentials): Promise<Session>;
   deleteSession(id: string): Promise<void>;
+  createGroup(name: string): Promise<AppState>;
+  renameGroup(name: string, nextName: string): Promise<AppState>;
+  deleteGroup(name: string): Promise<AppState>;
   saveSettings(settings: Partial<Settings>): Promise<AppState>;
   saveSnippets(snippets: Snippet[]): Promise<AppState>;
   saveBookmarks(bookmarks: Bookmark[]): Promise<AppState>;

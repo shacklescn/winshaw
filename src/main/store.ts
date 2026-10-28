@@ -8,6 +8,17 @@ interface SecretCodec { encrypt(text: string): Promise<Buffer>; decrypt(buffer: 
 const cleanString = (v: unknown, max = 1024) => typeof v === 'string' && v.length <= max && !/[\x00-\x1f\x7f]/.test(v);
 const identifier = (v: unknown): v is string => typeof v === 'string' && /^[\w-]{1,128}$/.test(v) && !['__proto__','constructor','prototype'].includes(v);
 const integer = (v: unknown, min: number, max: number) => Number.isInteger(v) && Number(v) >= min && Number(v) <= max;
+function normalizeGroupName(input: unknown): string {
+  if(typeof input!=='string'||/[\x00-\x1f\x7f]/.test(input))throw new Error('分组名称无效');
+  const name=input.trim();
+  if(!name||name.length>120)throw new Error('分组名称须为 1–120 个字符');
+  return name;
+}
+function normalizeGroups(input: unknown): string[] {
+  if(!Array.isArray(input))throw new Error('分组列表无效');
+  return [...new Set(input.map(normalizeGroupName))];
+}
+const mergeGroups=(groups:string[],sessions:Session[])=>[...new Set([...groups,...sessions.map(s=>s.group).filter(Boolean)])];
 
 export function normalizeSession(input: unknown): Session {
   if (!input || typeof input !== 'object') throw new Error('无效的会话配置');
@@ -76,7 +87,7 @@ export class Store {
   private hosts: Record<string,string>={};
   constructor(private directory:string,private codec?:SecretCodec) {
     mkdirSync(directory,{recursive:true,mode:0o700});
-    this.state={version:1,sessions:[],snippets:[{id:randomUUID(),name:'系统状态',command:'uptime'},{id:randomUUID(),name:'磁盘空间',command:'df -h'}],bookmarks:[],
+    this.state={version:1,sessions:[],groups:[],snippets:[{id:randomUUID(),name:'系统状态',command:'uptime'},{id:randomUUID(),name:'磁盘空间',command:'df -h'}],bookmarks:[],
       settings:{theme:'light',fontSize:13,localPath:homedir(),showHidden:false}};
     const persisted=this.load('state.json');
     if(persisted){
@@ -85,6 +96,8 @@ export class Store {
       this.state.settings=this.normalizeSettings(persisted.settings||{});
       if(Array.isArray(persisted.snippets)) this.state.snippets=this.normalizeSnippets(persisted.snippets);
       if(Array.isArray(persisted.bookmarks)) this.state.bookmarks=this.normalizeBookmarks(persisted.bookmarks);
+      this.state.groups=mergeGroups(persisted.groups===undefined?[]:normalizeGroups(persisted.groups),this.state.sessions);
+      if(JSON.stringify(persisted.groups)!==JSON.stringify(this.state.groups))this.persist();
     }
     const encrypted=this.load('secrets.json');
     if(encrypted && typeof encrypted==='object') for(const [k,v]of Object.entries(encrypted)) if(identifier(k)&&typeof v==='string') this.encrypted[k]=v;
@@ -94,13 +107,32 @@ export class Store {
   private load(name:string):any {const path=join(this.directory,name);if(!existsSync(path))return null;try{return JSON.parse(readFileSync(path,'utf8'));}catch{throw new Error(`${name} 已损坏，请从备份恢复`);}}
   private atomic(name:string,value:unknown){const path=join(this.directory,name);const temp=`${path}.${randomUUID()}.tmp`;writeFileSync(temp,JSON.stringify(value,null,2),{mode:0o600});renameSync(temp,path);}
   private persist(){this.atomic('state.json',this.state);}
+  private commit(state:AppState){this.atomic('state.json',state);this.state=state;}
   read():AppState {const state=structuredClone(this.state);for(const s of state.sessions)s.hasSavedSecret=!!this.encrypted[s.id];return state;}
   findSession(id:string){return this.read().sessions.find(s=>s.id===id);}
   saveSession(input:unknown):Session {
     const session=normalizeSession(input);const all=this.state.sessions.filter(s=>s.id!==session.id).concat(session);
     if(session.jumpSessionId){const jump=all.find(s=>s.id===session.jumpSessionId);if(!jump)throw new Error('跳板会话不存在');if(jump.jumpSessionId)throw new Error('首版仅支持单级跳板');}
     if(all.some(s=>s.jumpSessionId===session.id) && session.jumpSessionId) throw new Error('首版不支持多级或循环跳板');
-    this.state.sessions=all;this.persist();return this.findSession(session.id)!;
+    this.commit({...this.state,sessions:all,groups:mergeGroups(this.state.groups,all)});return this.findSession(session.id)!;
+  }
+  createGroup(input:string):AppState {
+    const name=normalizeGroupName(input);
+    if(this.state.groups.includes(name))throw new Error('该分组已存在');
+    this.commit({...this.state,groups:[...this.state.groups,name]});return this.read();
+  }
+  renameGroup(input:string,nextInput:string):AppState {
+    const name=normalizeGroupName(input),nextName=normalizeGroupName(nextInput);
+    if(!this.state.groups.includes(name))throw new Error('分组不存在');
+    if(this.state.groups.includes(nextName))throw new Error('该分组已存在');
+    this.commit({...this.state,groups:this.state.groups.map(group=>group===name?nextName:group),
+      sessions:this.state.sessions.map(session=>session.group===name?{...session,group:nextName}:session)});return this.read();
+  }
+  deleteGroup(input:string):AppState {
+    const name=normalizeGroupName(input);
+    if(!this.state.groups.includes(name))throw new Error('分组不存在');
+    this.commit({...this.state,groups:this.state.groups.filter(group=>group!==name),
+      sessions:this.state.sessions.map(session=>session.group===name?{...session,group:''}:session)});return this.read();
   }
   deleteSession(id:string){
     this.state.sessions=this.state.sessions.filter(s=>s.id!==id);
@@ -128,15 +160,18 @@ export class Store {
   saveBookmarks(input:Bookmark[]){if(!Array.isArray(input))throw new Error('书签无效');this.state.bookmarks=this.normalizeBookmarks(input);this.persist();return this.read();}
   importSessions(text:string,format:'json'|'openssh'):ImportResult {
     if(text.length>10*1024*1024)throw new Error('导入文件过大');
-    let result:ImportResult;
+    let result:ImportResult;let groups:string[]=[];
     if(format==='openssh')result=parseOpenSSH(text);
-    else {const data=JSON.parse(text);const items=Array.isArray(data)?data:data.sessions;if(!Array.isArray(items)||items.length>5000)throw new Error('无效的会话文件');result={sessions:items.map(normalizeSession),warnings:[]};}
+    else {const data=JSON.parse(text);const items=Array.isArray(data)?data:data?.sessions;if(!Array.isArray(items)||items.length>5000)throw new Error('无效的会话文件');
+      if(!Array.isArray(data)&&data.groups!==undefined)groups=normalizeGroups(data.groups);
+      result={sessions:items.map(normalizeSession),warnings:[]};}
     const ids=new Map<string,string>();for(const s of result.sessions){if(ids.has(s.id))throw new Error('导入文件包含重复会话 ID');ids.set(s.id,randomUUID());}
     result.sessions=result.sessions.map(s=>({...s,id:ids.get(s.id)!,jumpSessionId:s.jumpSessionId?ids.get(s.jumpSessionId):undefined}));
     for(const s of result.sessions)if(s.jumpSessionId){const jump=result.sessions.find(j=>j.id===s.jumpSessionId);if(jump?.jumpSessionId)throw new Error('导入文件包含多级或循环跳板');}
-    this.state.sessions.push(...result.sessions);this.persist();return result;
+    const sessions=[...this.state.sessions,...result.sessions];
+    this.commit({...this.state,sessions,groups:mergeGroups([...this.state.groups,...groups],sessions)});return result;
   }
-  exportSessions(){return JSON.stringify({version:1,sessions:this.state.sessions},null,2);}
+  exportSessions(){return JSON.stringify({version:1,sessions:this.state.sessions,groups:this.state.groups},null,2);}
   async initializeSecrets(){
     if(!this.codec)return;
     for(const [id,encrypted]of Object.entries(this.encrypted)){
