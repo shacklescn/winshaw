@@ -31,4 +31,6 @@
 - `release/winshaw-0.2.1-arm64.dmg`
 - SHA-256：`82fd27b9a07009a3db13fad5f7bfc3a60f5cb07d8d704611809578ec6e489103`
 
+2026-10-28 已发布至 [GitHub Releases v0.2.1](https://github.com/shacklescn/winshaw/releases/tag/v0.2.1)，包含安装镜像与 `SHA256SUMS`。发布前核对两个远端附件的大小、上传状态及 GitHub 计算的 SHA-256，均与本地一致；标签对应已验证源码提交 `d1ebb5ba68b713aa591ee830133b925046358c03`。
+
 Apple Silicon、macOS13+本地测试版本；未做Developer ID签名/公证，Intel及所有最低系统版本未实测。现有Vite体积建议与hdiutil弃用提示未影响构建和校验。旧版本与原工作区的应用未被覆盖。

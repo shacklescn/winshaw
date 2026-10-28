@@ -4,6 +4,7 @@ macOS 上的 SSH 终端、SFTP 文件工作区与 AI 助手。当前版本为 **
 
 ## 运行
 
+- 下载：[GitHub Releases 安装包](https://github.com/shacklescn/winshaw/releases/latest)。
 - 系统：macOS 13 或以上，Apple Silicon（M 系列）。当前在本机 arm64 系统构建和验证；尚未在所有最低版本系统上实测。
 - 应用：`release/0.2.1/mac-arm64/winshaw.app`。
 - 安装镜像：`release/winshaw-0.2.1-arm64.dmg`；打开后将 winshaw 拖到 Applications。
