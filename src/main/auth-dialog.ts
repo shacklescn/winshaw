@@ -2,7 +2,7 @@ import { BrowserWindow, ipcMain } from 'electron';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { AuthPrompt } from '../shared/types';
-import { escapeHTML } from './security';
+import { escapeHTML, validAuthAnswers } from './security';
 
 export function promptAuthentication(parent:BrowserWindow,prompt:AuthPrompt):Promise<string[]|null>{
   if(prompt.prompts.length>16) return Promise.reject(new Error('服务器认证提示数量过多'));
@@ -15,7 +15,7 @@ export function promptAuthentication(parent:BrowserWindow,prompt:AuthPrompt):Pro
     const receive=(event:Electron.IpcMainEvent,values:unknown)=>{
       if(event.sender!==child.webContents||event.senderFrame!==child.webContents.mainFrame)return;
       if(values===null)finish(null);
-      else if(Array.isArray(values)&&values.length===prompt.prompts.length&&values.every(v=>typeof v==='string'&&v.length<65536))finish(values);
+      else if(validAuthAnswers(values,prompt.prompts.length))finish(values);
     };
     ipcMain.on('auth:answer',receive);
     const timer=setTimeout(()=>finish(null),5*60*1000);
