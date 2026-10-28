@@ -12,6 +12,7 @@ interface Hooks {
   promptAuth(prompt: AuthPrompt): Promise<string[] | null>;
   resolveSession(id: string): Session | undefined;
   getCredentials(sessionId: string): Credentials | undefined;
+  resolveSavedKey?(id: string): Promise<{ privateKey: string; passphrase?: string }>;
 }
 interface ActiveConnection {
   info: ConnectionInfo;
@@ -47,7 +48,7 @@ export class SSHService {
     try {
       const jump = this.validate(session);
       if (jump) {
-        const jumpCredentials = jumpCredentialsOverride ?? this.hooks.getCredentials(jump.id) ?? {};
+        const jumpCredentials = jumpCredentialsOverride ?? (jump.auth === 'key' && jump.savedKeyId ? {} : this.hooks.getCredentials(jump.id)) ?? {};
         for (const value of [jumpCredentials.password, jumpCredentials.passphrase]) if (value) entry.secrets.add(value);
         entry.jump = new Client(); entry.jump.on('error', () => {});
         await this.openTransport(entry, entry.jump, jump, jumpCredentials);
@@ -153,9 +154,24 @@ export class SSHService {
       },
     };
     if (session.auth === 'key') {
-      if (!session.privateKeyPath) throw new Error('Select a private key file');
-      try { config.privateKey = await readFile(session.privateKeyPath); } catch { throw new Error('Unable to read private key file'); }
-      config.passphrase = credentials.passphrase;
+      if (session.savedKeyId) {
+        if (!this.hooks.resolveSavedKey) throw new Error('Saved SSH key is unavailable');
+        let saved: { privateKey: string; passphrase?: string };
+        try {
+          saved = await this.hooks.resolveSavedKey(session.savedKeyId);
+          if (!saved || typeof saved.privateKey !== 'string' || !saved.privateKey || Buffer.byteLength(saved.privateKey) > 1024 * 1024
+            || (saved.passphrase !== undefined && (typeof saved.passphrase !== 'string' || saved.passphrase.length > 65536))) throw new Error();
+        } catch { throw new Error('Unable to load saved SSH key'); }
+        this.assertOpen(entry);
+        config.privateKey = saved.privateKey;
+        config.passphrase = credentials.passphrase ?? saved.passphrase;
+        entry.secrets.add(saved.privateKey);
+        if (config.passphrase) entry.secrets.add(config.passphrase);
+      } else {
+        if (!session.privateKeyPath) throw new Error('Select a private key file');
+        try { config.privateKey = await readFile(session.privateKeyPath); } catch { throw new Error('Unable to read private key file'); }
+        config.passphrase = credentials.passphrase;
+      }
       config.authHandler = ['publickey', 'keyboard-interactive'];
     } else if (session.auth === 'agent') {
       if (!process.env.SSH_AUTH_SOCK) throw new Error('SSH agent is unavailable (SSH_AUTH_SOCK is not set)');

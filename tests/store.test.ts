@@ -238,3 +238,57 @@ test('invalid imported groups are rejected before any sessions or groups are add
     assert.deepEqual(store.read(),before);
   } finally {rmSync(dir,{recursive:true,force:true});}
 });
+
+test('saved key references persist and duplicate without exporting private material', () => {
+  const dir=mkdtempSync(join(tmpdir(),'winshaw-saved-key-reference-'));
+  try {
+    const store=new Store(dir);
+    const saved=store.saveSession({...sample,auth:'key',savedKeyId:'saved-key-one',privateKey:'private-material',passphrase:'private-passphrase'});
+    assert.equal(saved.savedKeyId,'saved-key-one');
+    store.saveSession({...saved,id:'copy-session',name:'Copy'});
+    const restored=new Store(dir);
+    assert.deepEqual(restored.read().sessions.map(session=>session.savedKeyId),['saved-key-one','saved-key-one']);
+    const exported=JSON.parse(restored.exportSessions());
+    assert.equal(exported.sessions[0].savedKeyId,'saved-key-one');
+    assert.equal(restored.exportSessions().includes('private-material'),false);
+    assert.equal(restored.exportSessions().includes('private-passphrase'),false);
+    assert.equal(restored.saveSession({...saved,auth:'password'}).savedKeyId,undefined);
+  } finally {rmSync(dir,{recursive:true,force:true});}
+});
+
+test('invalid saved key identifiers and conflicting key sources cannot change stored sessions', () => {
+  const dir=mkdtempSync(join(tmpdir(),'winshaw-saved-key-reference-'));
+  try {
+    const store=new Store(dir);store.saveSession(sample);
+    const before=store.read(),persisted=readFileSync(join(dir,'state.json'),'utf8');
+    for(const savedKeyId of [null,7,'contains/slash','__proto__','constructor','prototype','x'.repeat(129)]) {
+      assert.throws(()=>store.saveSession({...sample,auth:'key',savedKeyId}));
+      assert.deepEqual(store.read(),before);assert.equal(readFileSync(join(dir,'state.json'),'utf8'),persisted);
+    }
+    assert.throws(()=>store.saveSession({...sample,auth:'key',savedKeyId:'saved-key-one',privateKeyPath:'/tmp/other-key'}));
+    assert.deepEqual(store.read(),before);assert.equal(readFileSync(join(dir,'state.json'),'utf8'),persisted);
+    assert.equal(store.saveSession({...sample,auth:'key',privateKeyPath:'/tmp/legacy-key'}).privateKeyPath,'/tmp/legacy-key');
+  } finally {rmSync(dir,{recursive:true,force:true});}
+});
+
+test('session JSON imports clear saved key references and require explicit key selection', () => {
+  const dir=mkdtempSync(join(tmpdir(),'winshaw-saved-key-import-'));
+  try {
+    const store=new Store(dir);store.createGroup('empty-group');
+    const result=store.importSessions(JSON.stringify({groups:['imported-empty'],sessions:[
+      {...sample,auth:'key',savedKeyId:'existing-local-key'},
+      {...sample,id:'other-host',name:'Other host',auth:'key',savedKeyId:'missing-remote-key'},
+      {...sample,id:'legacy-path',name:'Legacy path',auth:'key',privateKeyPath:'/tmp/legacy-key'}
+    ]}),'json');
+    assert.deepEqual(result.sessions.map(session=>session.savedKeyId),[undefined,undefined,undefined]);
+    assert.equal(result.sessions[2].privateKeyPath,'/tmp/legacy-key');
+    assert.equal(result.warnings.length,2);
+    assert.ok(result.warnings.every(warning=>warning.includes('Key')));
+    assert.ok(result.warnings.some(warning=>warning.includes('Other host')));
+    assert.deepEqual(new Store(dir).read().groups,['empty-group','imported-empty','生产']);
+    assert.equal(new Store(dir).read().sessions.some(session=>session.savedKeyId),false);
+    const before=store.read();
+    assert.throws(()=>store.importSessions(JSON.stringify([{...sample,auth:'key',savedKeyId:'bad/ref'}]),'json'));
+    assert.deepEqual(store.read(),before);
+  } finally {rmSync(dir,{recursive:true,force:true});}
+});

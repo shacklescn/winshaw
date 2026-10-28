@@ -48,6 +48,87 @@ for (const keyType of ['rsa', 'ed25519', 'ec'] as const) test(`encrypted ${keyTy
   assert.equal((await ssh.connect(sessionFor(server, { auth: 'key', privateKeyPath: keyPath }), { passphrase: 'fixture-passphrase' })).status, 'ready');
 });
 
+test('saved key resolver authenticates without a private key path', async t => {
+  const server=await startTestServer({keyType:'ed25519'});t.after(()=>server.close());
+  const ssh=service([], {resolveSavedKey:async id=>{if(id!=='saved-ed25519')throw new Error('Unknown saved key');return {privateKey:server.privateKey};}});
+  t.after(()=>ssh.dispose());
+  const connection=await ssh.connect(sessionFor(server,{auth:'key',savedKeyId:'saved-ed25519'}));
+  assert.equal(connection.status,'ready');
+  ssh.write(connection.id,'echo saved-key-authenticated\r');
+  await until(()=>ssh.getLog(connection.id).includes('saved-key-authenticated'));
+});
+
+test('saved key passphrase is used only when no explicit passphrase is supplied', async t => {
+  const passphrase='saved-key-fixture-passphrase';
+  const server=await startTestServer({keyType:'ec',passphrase});t.after(()=>server.close());
+  for(const explicit of [undefined,passphrase]) {
+    const ssh=service([], {resolveSavedKey:async()=>({privateKey:server.privateKey,passphrase:explicit===undefined?passphrase:'stale-saved-passphrase'})});
+    t.after(()=>ssh.dispose());
+    const connection=await ssh.connect(sessionFor(server,{auth:'key',savedKeyId:'saved-encrypted-key'}),{passphrase:explicit});
+    assert.equal(connection.status,'ready');
+  }
+  const events:AppEvent[]=[];
+  const ssh=service(events,{resolveSavedKey:async()=>({privateKey:server.privateKey,passphrase})});t.after(()=>ssh.dispose());
+  await assert.rejects(ssh.connect(sessionFor(server,{auth:'key',savedKeyId:'saved-encrypted-key'}),{passphrase:''}));
+  assert.equal(JSON.stringify(events).includes(passphrase),false);
+  assert.equal(JSON.stringify(events).includes(server.privateKey),false);
+});
+
+test('missing or unavailable saved keys fail closed without file fallback or secret errors', async t => {
+  let authentications=0;
+  const server=await startTestServer({onAuth:()=>authentications++});t.after(()=>server.close());
+  const keyPath=`${server.root}/valid-fallback.key`;await writeFile(keyPath,server.privateKey);
+  const missing=service();t.after(()=>missing.dispose());
+  await assert.rejects(missing.connect(sessionFor(server,{auth:'key',savedKeyId:'missing-key',privateKeyPath:keyPath})),/saved|保存/i);
+  const sentinel='resolver-private-passphrase';const events:AppEvent[]=[];
+  const unavailable=service(events,{resolveSavedKey:async()=>{throw new Error(`${sentinel}\n${server.privateKey}`);}});t.after(()=>unavailable.dispose());
+  await assert.rejects(unavailable.connect(sessionFor(server,{auth:'key',savedKeyId:'locked-key',privateKeyPath:keyPath})),error=>{
+    const message=String(error);assert.equal(message.includes(sentinel),false);assert.equal(message.includes(server.privateKey),false);return /saved|保存/i.test(message);
+  });
+  assert.equal(authentications,0);
+  assert.equal(JSON.stringify(events).includes(sentinel),false);
+  assert.equal(JSON.stringify(events).includes(server.privateKey),false);
+});
+
+test('saved keys for target and jump resolve independently without legacy session passphrases', async t => {
+  const jumpPassphrase='saved-jump-passphrase',targetPassphrase='saved-target-passphrase';
+  const jumpServer=await startTestServer({passphrase:jumpPassphrase}),targetServer=await startTestServer({keyType:'ec',passphrase:targetPassphrase});
+  t.after(async()=>{await targetServer.close();await jumpServer.close();});
+  const jump=sessionFor(jumpServer,{id:'saved-jump',auth:'key',savedKeyId:'jump-key'});
+  const hosts:number[]=[];
+  const ssh=service([],{
+    resolveSession:id=>id===jump.id?jump:undefined,getCredentials:()=>({passphrase:'legacy-wrong-passphrase'}),
+    resolveSavedKey:async id=>id==='jump-key'?{privateKey:jumpServer.privateKey,passphrase:jumpPassphrase}:id==='target-key'?{privateKey:targetServer.privateKey,passphrase:targetPassphrase}:Promise.reject(new Error('Unknown key')),
+    confirmHost:async request=>{hosts.push(request.port);return true;}
+  });t.after(()=>ssh.dispose());
+  const connection=await ssh.connect(sessionFor(targetServer,{auth:'key',savedKeyId:'target-key',jumpSessionId:jump.id}));
+  assert.equal(connection.status,'ready');assert.deepEqual(hosts,[jumpServer.port,targetServer.port]);
+});
+
+test('saved target and jump use their own explicit passphrase overrides', async t => {
+  const jumpPassphrase='override-jump-passphrase',targetPassphrase='override-target-passphrase';
+  const jumpServer=await startTestServer({passphrase:jumpPassphrase}),targetServer=await startTestServer({passphrase:targetPassphrase});
+  t.after(async()=>{await targetServer.close();await jumpServer.close();});
+  const jump=sessionFor(jumpServer,{id:'saved-jump-override',auth:'key',savedKeyId:'jump-override-key'});
+  const ssh=service([],{
+    resolveSession:id=>id===jump.id?jump:undefined,getCredentials:()=>({passphrase:'wrong-legacy'}),
+    resolveSavedKey:async id=>({privateKey:id==='jump-override-key'?jumpServer.privateKey:targetServer.privateKey,passphrase:'wrong-saved'})
+  });t.after(()=>ssh.dispose());
+  assert.equal((await ssh.connect(sessionFor(targetServer,{auth:'key',savedKeyId:'target-override-key',jumpSessionId:jump.id}),{passphrase:targetPassphrase},{passphrase:jumpPassphrase})).status,'ready');
+});
+
+test('disconnect during saved key resolution prevents authentication', async t => {
+  let authentications=0;
+  const server=await startTestServer({onAuth:()=>authentications++});t.after(()=>server.close());
+  let resolving=false;let finish:(key:{privateKey:string})=>void=()=>{};
+  const ssh=service([],{resolveSavedKey:()=>new Promise(resolve=>{resolving=true;finish=resolve;})});t.after(()=>ssh.dispose());
+  const pending=ssh.connect(sessionFor(server,{auth:'key',savedKeyId:'slow-key'}));
+  void pending.catch(()=>{});
+  await until(()=>resolving);ssh.disconnect(ssh.list()[0].id);finish({privateKey:server.privateKey});
+  await assert.rejects(pending,/closed/i);
+  assert.equal(authentications,0);assert.equal(ssh.list()[0].status,'disconnected');
+});
+
 test('encrypted Ed25519 key with a leading-zero public byte authenticates', async t => {
   // Disposable, checked-in test key generated by OpenSSH. Its public key starts
   // with a real 0x00 byte, which must remain part of the 32-byte Ed25519 key.

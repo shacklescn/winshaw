@@ -30,6 +30,7 @@ export function normalizeSession(input: unknown): Session {
   if (!['password','key','agent'].includes(String(s.auth))) throw new Error('认证方式无效');
   if (s.id !== undefined && !identifier(s.id)) throw new Error('会话 ID 无效');
   if (s.jumpSessionId !== undefined && s.jumpSessionId !== '' && !identifier(s.jumpSessionId)) throw new Error('跳板会话无效');
+  if (s.savedKeyId !== undefined && s.savedKeyId !== '' && !identifier(s.savedKeyId)) throw new Error('已保存的 Key 引用无效');
   if (s.privateKeyPath !== undefined && !cleanString(s.privateKeyPath, 4096)) throw new Error('私钥路径无效');
   if (s.remotePath !== undefined && !cleanString(s.remotePath, 4096)) throw new Error('远端路径无效');
   const tunnels: TunnelRule[] = Array.isArray(s.tunnels) ? s.tunnels.map((t: any) => {
@@ -40,11 +41,13 @@ export function normalizeSession(input: unknown): Session {
   if (tunnels.length > 32) throw new Error('转发规则数量超限');
   const id = identifier(s.id) ? s.id : randomUUID();
   const jumpSessionId = s.jumpSessionId ? String(s.jumpSessionId) : undefined;
+  const savedKeyId = s.auth === 'key' && s.savedKeyId ? String(s.savedKeyId) : undefined;
+  if (savedKeyId && s.privateKeyPath) throw new Error('请选择文件路径或已保存的 Key，不能同时指定');
   if (jumpSessionId === id) throw new Error('跳板不能引用自身');
   return {
     id, name:String(s.name).trim(),group:cleanString(s.group,120)?String(s.group).trim():'默认分组',
     host:String(s.host).trim(),port:Number(s.port),username:String(s.username).trim(),auth:s.auth as Session['auth'],
-    privateKeyPath:s.privateKeyPath ? String(s.privateKeyPath) : undefined,
+    privateKeyPath:s.privateKeyPath ? String(s.privateKeyPath) : undefined,savedKeyId,
     favorite:s.favorite === true,color:typeof s.color==='string' && /^#[0-9a-f]{6}$/i.test(s.color)?s.color:'#63d6b3',
     tags:Array.isArray(s.tags)?s.tags.filter((t):t is string=>cleanString(t,60)).slice(0,20):[],
     keepalive:integer(s.keepalive,0,3600)?Number(s.keepalive):30,
@@ -175,7 +178,11 @@ export class Store {
       if(!Array.isArray(data)&&data.groups!==undefined)groups=normalizeGroups(data.groups);
       result={sessions:items.map(normalizeSession),warnings:[]};}
     const ids=new Map<string,string>();for(const s of result.sessions){if(ids.has(s.id))throw new Error('导入文件包含重复会话 ID');ids.set(s.id,randomUUID());}
-    result.sessions=result.sessions.map(s=>({...s,id:ids.get(s.id)!,jumpSessionId:s.jumpSessionId?ids.get(s.jumpSessionId):undefined}));
+    result.sessions=result.sessions.map(s=>{
+      const {savedKeyId,...session}=s;
+      if(savedKeyId)result.warnings.push(`会话「${s.name}」使用本机保存的 Key，导入后请重新选择 Key。`);
+      return {...session,id:ids.get(s.id)!,jumpSessionId:s.jumpSessionId?ids.get(s.jumpSessionId):undefined};
+    });
     for(const s of result.sessions)if(s.jumpSessionId){const jump=result.sessions.find(j=>j.id===s.jumpSessionId);if(jump?.jumpSessionId)throw new Error('导入文件包含多级或循环跳板');}
     const sessions=[...this.state.sessions,...result.sessions];
     this.commit({...this.state,sessions,groups:mergeGroups([...this.state.groups,...groups],sessions)});return result;
