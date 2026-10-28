@@ -1,11 +1,12 @@
 import type { AIConfig, AISaveConfig, AIRequest, AIReply } from './ai';
+import type { SavedSSHKey, ImportSSHKey } from './ssh-keys';
 export type AuthMethod = 'password' | 'key' | 'agent';
 export interface TunnelRule {
   id: string; kind: 'local' | 'remote'; bindPort: number; targetHost: string; targetPort: number;
 }
 export interface Session {
   id: string; name: string; group: string; host: string; port: number; username: string;
-  auth: AuthMethod; privateKeyPath?: string; favorite: boolean; color: string;
+  auth: AuthMethod; privateKeyPath?: string; savedKeyId?: string; favorite: boolean; color: string;
   tags: string[]; keepalive: number; remotePath: string; jumpSessionId?: string;
   tunnels: TunnelRule[]; lastConnected?: number; hasSavedSecret?: boolean;
 }
@@ -50,6 +51,11 @@ export type AppEvent =
 export interface ImportResult { sessions: Session[]; warnings: string[] }
 export interface Bootstrap { state: AppState; home: string; platform: string; version: string; connections: ConnectionInfo[]; transfers: TransferTask[] }
 export interface WinshawAPI {
+  listSSHKeys(): Promise<SavedSSHKey[]>;
+  importSSHKey(input: ImportSSHKey): Promise<SavedSSHKey>;
+  renameSSHKey(id: string, name: string): Promise<SavedSSHKey>;
+  deleteSSHKey(id: string): Promise<void>;
+  exportSSHKey(id: string): Promise<boolean>;
   aiConfig(): Promise<AIConfig>;
   saveAIConfig(config: AISaveConfig): Promise<AIConfig>;
   askAI(request: AIRequest): Promise<AIReply>;
