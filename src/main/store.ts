@@ -205,6 +205,6 @@ export class Store {
   }
   getCredentials(id:string){const c=this.secrets.get(id);return c?{...c}:undefined;}
   knownHosts(){return {...this.hosts};}
-  trustHost(key:string,fingerprint:string){if(!cleanString(key,512)||!/^SHA256:[A-Za-z0-9+/]+$/.test(fingerprint))throw new Error('主机指纹无效');this.hosts[key]=fingerprint;this.atomic('hosts.json',this.hosts);}
+  trustHost(key:string,fingerprint:string){if(!cleanString(key,512)||!/^SHA256:[A-Za-z0-9+/]+$/.test(fingerprint))throw new Error('主机指纹无效');const next={...this.hosts,[key]:fingerprint};this.atomic('hosts.json',next);this.hosts=next;}
   forgetHost(key:string){delete this.hosts[key];this.atomic('hosts.json',this.hosts);}
 }

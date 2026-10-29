@@ -13,6 +13,7 @@ import {isTrustedRenderer} from './security';
 import {AIStore} from './ai-store';
 import {AIService} from './ai';
 import {SSHKeyStore} from './key-store';
+import {confirmHostKey} from './host-trust';
 import type {AppEvent,Credentials,Session} from '../shared/types';
 
 app.setName('winshaw');
@@ -63,13 +64,7 @@ function initializeServices(){
     emit:event=>{if(event.type==='connection'&&['failed','disconnected','closing'].includes(event.connection.status))transfers?.failConnection(event.connection.id);emit(event);},
     resolveSession:id=>store.findSession(id),getCredentials:id=>store.getCredentials(id),
     resolveSavedKey:id=>{savedKey(id);return keyStore.resolve(id);},
-    confirmHost:async request=>{
-      const key=`${request.host}:${request.port}`;const previous=store.knownHosts()[key];
-      if(previous===request.fingerprint)return true;
-      if(previous){await dialog.showMessageBox(window!,{type:'error',title:'主机指纹已改变',message:`${key} 的主机身份与记录不一致`,detail:`原指纹：${previous}\n当前指纹：${request.fingerprint}\n\n已阻止连接。请先向服务器管理员核对；确认变更后可在设置的已知主机中删除旧记录。`,buttons:['关闭']});return false;}
-      const answer=await dialog.showMessageBox(window!,{type:'question',title:'确认服务器身份',message:`首次连接 ${key}`,detail:`SHA256 主机指纹：\n${request.fingerprint}\n\n请通过可信渠道核对后连接。`,buttons:['取消','信任并连接'],defaultId:0,cancelId:0,noLink:true});
-      if(answer.response===1){store.trustHost(key,request.fingerprint);return true;}return false;
-    },
+    confirmHost:request=>confirmHostKey(store,request,options=>dialog.showMessageBox(window!,options)),
     promptAuth:prompt=>window?promptAuthentication(window,prompt):Promise.resolve(null)
   });
   files=new FileService(id=>ssh.getSFTP(id),id=>ssh.endpointIdentity(id));transfers=new TransferService(files,emit);
