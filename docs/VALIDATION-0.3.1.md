@@ -30,3 +30,9 @@
 - Apple Silicon、macOS13+本地测试版本；本地 ad-hoc 签名，未做 Developer ID 签名/公证，未提供Intel包，未在所有最低系统版本实测。
 
 原有0.3.0镜像与用户配置保留。指纹确认不替代对服务器身份的核对。
+
+## 发布核对
+
+2026-10-29 已发布 [GitHub Releases v0.3.1](https://github.com/shacklescn/winshaw/releases/tag/v0.3.1)，设为最新正式版本。标签对应源码 `eac5254eae0b0d9187fb8d42fb3d419bffcd1eca`；后续文档提交只补发布证据，不改变应用代码。
+
+先上传草稿并核对，再发布后重新通过 GitHub API 核对：两个附件均为 uploaded，镜像大小与上述 SHA-256 一致；`SHA256SUMS` 为90字节，SHA-256 为 `19bbc700c466870696b79eba1247d4cdbc58202d862eaa255289b69faa7f4bea`。GitHub 计算的 digest 与本地一致，v0.3.0及附件保留。

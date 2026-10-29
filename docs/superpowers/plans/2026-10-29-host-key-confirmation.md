@@ -17,6 +17,6 @@
 
 - [x] Root: 提取原严格行为并写 RED；最小实现变更确认与原子信任写盘，GREEN全套和类型检查。
 - [x] Worker: scripts/host-key-confirmation.mjs 真实 Electron 旧界面 RED；同 host:port 重装、取消0auth且保留、确认连接/替换、密码错误拒绝、重启新记录免弹窗及真实SFTP，最终包 GREEN。
-- [ ] 独立整合审查；0.3.1最终包与相关回归、签名/DMG/SHA核对；更新说明并按既有授权上传源码和对应Release，保留0.3.0。
+- [x] 独立整合审查；0.3.1最终包与相关回归、签名/DMG/SHA核对；更新说明并按既有授权上传源码和对应Release，保留0.3.0。
 
 基线59cd883、复用已有隔离工作树，分支codex/password-host-key-update（命名沿用初始方案，不代表最终行为）。Root持有main/tests/package/docs，worker只持有新增E2E脚本。先前auto草案及未提交实现已撤回。
