@@ -1,13 +1,13 @@
 # winshaw
 
-macOS 上的 SSH 终端、SFTP 文件工作区与 AI 助手。当前版本为 **0.3.0 · Mac 清爽**，新增本机 SSH Key 库，支持导入、会话复用和导出；采用清晰的会话栏、多标签工作区和可收起的右侧 AI 面板，保留 winshaw 自定义图标。
+macOS 上的 SSH 终端、SFTP 文件工作区与 AI 助手。当前版本为 **0.3.1 · Mac 清爽**，支持主机指纹变更确认、本机 SSH Key 导入、会话复用和导出；采用清晰的会话栏、多标签工作区和可收起的右侧 AI 面板，保留 winshaw 自定义图标。
 
 ## 运行
 
 - 下载：[GitHub Releases 安装包](https://github.com/shacklescn/winshaw/releases/latest)。
 - 系统：macOS 13 或以上，Apple Silicon（M 系列）。当前在本机 arm64 系统构建和验证；尚未在所有最低版本系统上实测。
-- 应用：`release/0.3.0/mac-arm64/winshaw.app`。
-- 安装镜像：`release/winshaw-0.3.0-arm64.dmg`；打开后将 winshaw 拖到 Applications。
+- 应用：`release/0.3.1/mac-arm64/winshaw.app`。
+- 安装镜像：`release/winshaw-0.3.1-arm64.dmg`；打开后将 winshaw 拖到 Applications。
 - 不需要另外安装 Node.js、Python 或 Xcode 即可运行打包应用。
 - 将应用复制到“应用程序”目录后打开。当前采用本地 ad-hoc 签名，未做 Apple Developer ID 签名与公证，属于本地测试版本。
 
@@ -18,14 +18,20 @@ macOS 上的 SSH 终端、SFTP 文件工作区与 AI 助手。当前版本为 **
 ## 当前能力
 
 - 会话分组、收藏、搜索、最近连接、复制、JSON 导入导出、基础 OpenSSH 配置导入。
-- SSH 密码、加密私钥、agent 与交互认证；主机指纹确认与变更阻断；单级跳板；本地与远程 TCP 转发。
+- SSH 密码、加密私钥、agent 与交互认证；主机指纹确认与变更提醒；单级跳板；本地与远程 TCP 转发。
 - 本机加密保存 SSH Key，文件或粘贴导入、多会话引用、改名与删除保护、标准私钥文件导出；保留手填路径和本地查找。
 - 保持缓冲的多标签终端、双终端分屏、搜索、主题和字号、日志导出、多行输入、显式广播目标、命令片段。
 - SFTP 双栏浏览、路径收藏、筛选排序、隐藏文件、上传下载与递归目录、进度、两项并发、受校验的续传。
 - 文件夹创建、改名、删除确认、权限修改、2 MiB 以内 UTF-8 远程文本编辑与保存冲突检查。
 - AI 命令建议、报错解释和日志分析；主动附加可编辑终端片段，复制回答或放入命令草稿，再选择目标发送。
 
-完整实现与验证范围见 [功能清单](docs/FEATURES.md)，SSH Key 库见 [0.3.0 验证记录](docs/VALIDATION-0.3.0.md)，分组交互见 [0.2.1 验证记录](docs/VALIDATION-0.2.1.md)，UI、AI 与包内验证见 [0.2.0 验证记录](docs/VALIDATION-0.2.0.md)，字号快捷键见 [0.1.4 验证记录](docs/VALIDATION-0.1.4.md)，Mac 关闭操作与私钥路径见 [0.1.3 验证记录](docs/VALIDATION-0.1.3.md)，目录颜色见 [0.1.2 验证记录](docs/VALIDATION-0.1.2.md)。
+完整实现与验证范围见 [功能清单](docs/FEATURES.md)，指纹变更确认见 [0.3.1 验证记录](docs/VALIDATION-0.3.1.md)，SSH Key 库见 [0.3.0 验证记录](docs/VALIDATION-0.3.0.md)，分组交互见 [0.2.1 验证记录](docs/VALIDATION-0.2.1.md)，UI、AI 与包内验证见 [0.2.0 验证记录](docs/VALIDATION-0.2.0.md)，字号快捷键见 [0.1.4 验证记录](docs/VALIDATION-0.1.4.md)，Mac 关闭操作与私钥路径见 [0.1.3 验证记录](docs/VALIDATION-0.1.3.md)，目录颜色见 [0.1.2 验证记录](docs/VALIDATION-0.1.2.md)。
+
+### 0.3.1 重装服务器后的指纹确认
+
+已保存的服务器指纹发生变化时，会弹出“主机指纹已改变”，显示服务器地址、旧指纹和新指纹。选择“信任新指纹并连接”即可替换本机记录并继续登录，无需先手动删除旧记录；选择“取消连接”或关闭弹窗会保留旧记录，且不会发送登录凭据。默认按钮为取消。
+
+指纹不变时不会重复提示，确认的新指纹重启后仍保留。信任指纹与密码认证分别进行，确认后仍需通过密码、私钥或交互认证；密码错误仍会连接失败。只应在确认服务器重装或密钥变更来源后信任新指纹。
 
 ### 0.3.0 SSH Key 保存、引用与导入导出
 
@@ -121,6 +127,7 @@ pnpm test:ui
 pnpm test:chrome
 pnpm test:groups
 pnpm test:keys
+pnpm test:host-key
 pnpm test:contrast
 pnpm test:shortcuts
 pnpm test:key-path
