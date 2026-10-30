@@ -49,6 +49,12 @@ try {
   await page.getByRole('button', { name: 'AI 助手', exact: true }).click();
   const pane = page.locator('.terminal-pane').filter({ visible: true }).last();
   const before = await pane.boundingBox();
+  const workspaceBox = await page.locator('.main-workspace').boundingBox();
+  for (const button of await toolbar.locator('button').all()) {
+    if (!await button.isVisible()) continue;
+    const box = await button.boundingBox();
+    assert.ok(box.x + box.width <= workspaceBox.x + workspaceBox.width + 1, 'toolbar remains inside the workspace when AI is open');
+  }
   await toolbar.getByRole('button', { name: '最大化终端', exact: true }).click();
   await waitUntil(() => page.locator('.sidebar').isHidden(), 'maximized terminal hides sidebar');
   assert.equal(await page.getByRole('complementary', { name: 'AI 助手', exact: true }).isVisible(), false);
@@ -75,6 +81,9 @@ try {
   assert.equal(await page.locator('.connection-tab').count(), 2);
   assert.equal(await visiblePanes.count(), 2, 'reconnecting one side preserves split layout');
   await toolbar.getByRole('button', { name: '结束分屏', exact: true }).click();
+  await disconnect.click();
+  await waitUntil(async () => (await page.evaluate(() => window.winshaw.bootstrap())).connections.find(item => item.id === other.id)?.status === 'disconnected', 'after ending split the toolbar acts on the visible terminal', 2500);
+  assert.equal((await page.evaluate(() => window.winshaw.bootstrap())).connections.filter(item => item.status === 'ready').length, 1, 'the now-hidden other terminal remains connected');
   const artifacts = path.resolve('artifacts'); await mkdir(artifacts, { recursive: true });
   for (const theme of ['light', 'dark']) {
     await page.evaluate(theme => window.winshaw.saveSettings({ theme }), theme);

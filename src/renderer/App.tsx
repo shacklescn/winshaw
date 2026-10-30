@@ -135,7 +135,7 @@ export default function App() {
   const showHosts = async () => { try { setKnownHosts(await api.knownHosts()); } catch (reason) { notify(errorText(reason)); } };
   const forgetHost = async (host: string) => { try { await api.forgetHost(host); setKnownHosts(await api.knownHosts()); } catch (reason) { notify(errorText(reason)); } };
   const active = connections.find(item => item.id === activeId); const focused = connections.find(item => item.id === (focusId || activeId)); const activeSession = state?.sessions.find(item => item.id === active?.sessionId);
-  const controlConnection = workspace === 'terminal' ? focused : active;
+  const controlConnection = workspace === 'terminal' && focused && [activeId, splitId].includes(focused.id) ? focused : active;
   const controlSession = state?.sessions.find(item => item.id === controlConnection?.sessionId);
   const maximized = terminalMaximized && workspace === 'terminal' && !!active;
   const reconnectCurrent = async () => {
