@@ -1,13 +1,13 @@
 # winshaw
 
-macOS 上的 SSH 终端、SFTP 文件工作区与 AI 助手。当前版本为 **0.3.1 · Mac 清爽**，支持主机指纹变更确认、本机 SSH Key 导入、会话复用和导出；采用清晰的会话栏、多标签工作区和可收起的右侧 AI 面板，保留 winshaw 自定义图标。
+macOS 上的 SSH 终端、SFTP 文件工作区与 AI 助手。当前版本为 **0.4.0**，新增常显断开/重新连接、终端字号按钮与 Control+滚轮、终端区域最大化、双栏文件拖放传输和远端系统图标；保留主机指纹变更确认、本机 SSH Key 库、多标签与 AI 面板。
 
 ## 运行
 
 - 下载：[GitHub Releases 安装包](https://github.com/shacklescn/winshaw/releases/latest)。
 - 系统：macOS 13 或以上，Apple Silicon（M 系列）。当前在本机 arm64 系统构建和验证；尚未在所有最低版本系统上实测。
-- 应用：`release/0.3.1/mac-arm64/winshaw.app`。
-- 安装镜像：`release/winshaw-0.3.1-arm64.dmg`；打开后将 winshaw 拖到 Applications。
+- 应用构建路径：`release/0.4.0/mac-arm64/winshaw.app`。
+- 安装镜像路径：`release/winshaw-0.4.0-arm64.dmg`；打开后将 winshaw 拖到 Applications。0.4.0 的包内验证与发布状态见 [验证记录](docs/VALIDATION-0.4.0.md)。
 - 不需要另外安装 Node.js、Python 或 Xcode 即可运行打包应用。
 - 将应用复制到“应用程序”目录后打开。当前采用本地 ad-hoc 签名，未做 Apple Developer ID 签名与公证，属于本地测试版本。
 
@@ -20,12 +20,23 @@ macOS 上的 SSH 终端、SFTP 文件工作区与 AI 助手。当前版本为 **
 - 会话分组、收藏、搜索、最近连接、复制、JSON 导入导出、基础 OpenSSH 配置导入。
 - SSH 密码、加密私钥、agent 与交互认证；主机指纹确认与变更提醒；单级跳板；本地与远程 TCP 转发。
 - 本机加密保存 SSH Key，文件或粘贴导入、多会话引用、改名与删除保护、标准私钥文件导出；保留手填路径和本地查找。
-- 保持缓冲的多标签终端、双终端分屏、搜索、主题和字号、日志导出、多行输入、显式广播目标、命令片段。
-- SFTP 双栏浏览、路径收藏、筛选排序、隐藏文件、上传下载与递归目录、进度、两项并发、受校验的续传。
+- 保持缓冲的多标签终端、双终端分屏、常显断开/重新连接、搜索、主题与字号按钮/Control+滚轮、终端区域最大化、日志导出、多行输入、显式广播目标、命令片段。
+- SFTP 双栏浏览与双向多选拖放、路径收藏、筛选排序、隐藏文件、上传下载与递归目录、进度、两项并发、受校验的续传。
+- 连接后后台识别 Linux 发行版、macOS、Windows 与 FreeBSD，显示带名称提示的系统图标并缓存最近识别结果。
 - 文件夹创建、改名、删除确认、权限修改、2 MiB 以内 UTF-8 远程文本编辑与保存冲突检查。
 - AI 命令建议、报错解释和日志分析；主动附加可编辑终端片段，复制回答或放入命令草稿，再选择目标发送。
 
-完整实现与验证范围见 [功能清单](docs/FEATURES.md)，指纹变更确认见 [0.3.1 验证记录](docs/VALIDATION-0.3.1.md)，SSH Key 库见 [0.3.0 验证记录](docs/VALIDATION-0.3.0.md)，分组交互见 [0.2.1 验证记录](docs/VALIDATION-0.2.1.md)，UI、AI 与包内验证见 [0.2.0 验证记录](docs/VALIDATION-0.2.0.md)，字号快捷键见 [0.1.4 验证记录](docs/VALIDATION-0.1.4.md)，Mac 关闭操作与私钥路径见 [0.1.3 验证记录](docs/VALIDATION-0.1.3.md)，目录颜色见 [0.1.2 验证记录](docs/VALIDATION-0.1.2.md)。
+完整实现与验证范围见 [功能清单](docs/FEATURES.md)，工作区控制、双栏拖放和系统图标见 [0.4.0 验证记录](docs/VALIDATION-0.4.0.md)，指纹变更确认见 [0.3.1 验证记录](docs/VALIDATION-0.3.1.md)，SSH Key 库见 [0.3.0 验证记录](docs/VALIDATION-0.3.0.md)，分组交互见 [0.2.1 验证记录](docs/VALIDATION-0.2.1.md)，UI、AI 与包内验证见 [0.2.0 验证记录](docs/VALIDATION-0.2.0.md)，字号快捷键见 [0.1.4 验证记录](docs/VALIDATION-0.1.4.md)，Mac 关闭操作与私钥路径见 [0.1.3 验证记录](docs/VALIDATION-0.1.3.md)，目录颜色见 [0.1.2 验证记录](docs/VALIDATION-0.1.2.md)。
+
+### 0.4.0 工作区控制、拖放传输与系统图标
+
+“应用菜单”右侧始终显示“断开”和“重新连接”。终端分屏时操作当前聚焦的一侧，文件工作区中操作当前文件会话。断开会保留标签和终端缓冲；有进行中传输时仍需确认。断开后点击“重新连接”，按需重新认证，继续使用原标签与分屏位置。
+
+终端工具栏的减号、字号选择框和加号可将字号调到 10–28px，设置会保存。鼠标位于终端区域时，按住 **Control** 向上滚动增大字号、向下滚动减小字号；普通滚轮继续滚动终端，窗口和整页不缩放。原有 `⌘+` / `⌘=` / `⌘−` 快捷键继续可用。点击“最大化终端”隐藏会话侧栏、AI 面板和辅助区域，保留工具栏中的“还原终端”；还原会恢复先前布局，连接和缓冲持续保留。
+
+在“文件”工作区选择一个或多个文件、文件夹，拖到对侧当前目录：本地→远端上传，远端→本地下载。拖动未选中的行时只传输该行；松开后先核对方向、目标目录和重名策略，点击“加入传输队列”才开始。有效目标会高亮，取消拖动后清除高亮。Finder 文件拖入远端继续可用；当前未新增远端文件向 Finder 的原生拖出。
+
+SSH 登录后，会话图标按实际探测结果显示系统名称：Linux、Ubuntu、Debian、Fedora、Red Hat Enterprise Linux、CentOS、Rocky Linux、AlmaLinux、Alpine Linux、Arch Linux、openSUSE、SUSE Linux Enterprise、Kali Linux、Raspberry Pi OS，以及 macOS、Windows、FreeBSD。首次无法识别时显示通用 SSH 图标；后续探测失败则保留最近识别结果。成功结果重启后保留，更换目标地址/端口或导入会话会清除缓存。后台探测使用固定、只读、无 PTY 的命令，共用 3 秒和 16 KiB 输出预算，不写入终端输入、shell 历史或终端日志；探测失败不影响登录。
 
 ### 0.3.1 重装服务器后的指纹确认
 
@@ -90,7 +101,7 @@ AI 只提交你输入的问题和主动附加、预览后的上下文。可附�
 
 配置默认位于 `~/Library/Application Support/winshaw/`：
 
-- `state.json`：会话、独立分组目录、命令片段、书签和外观设置；不写入密码或私钥内容。
+- `state.json`：会话、最近识别的远端系统、独立分组目录、命令片段、书签和外观设置；不写入密码或私钥内容。
 - `secrets.json`：仅在选择保存凭据后写入，使用 Electron safeStorage 调用 macOS 的安全存储机制加密。
 - `ssh-keys.json`：SSH Key 元数据、经 safeStorage 加密的私钥副本和明确选择保存的口令。列表只显示名称、算法、指纹及口令状态；连接和导出时才解密。
 - `hosts.json`：已确认的主机指纹。
@@ -127,6 +138,10 @@ pnpm test:ui
 pnpm test:chrome
 pnpm test:groups
 pnpm test:keys
+pnpm test:systems
+pnpm test:workspace
+pnpm test:wheel
+pnpm test:drag
 pnpm test:host-key
 pnpm test:contrast
 pnpm test:shortcuts
@@ -140,6 +155,8 @@ pnpm package:dmg
 `pnpm test:ai` 默认包含原生加密密钥与回答反射检查，需要可访问系统钥匙串。`WINSHAW_AI_TEST_NO_KEY=1 pnpm test:ai` 仅验证不保存密钥的 AI 工作流，会明确报告未运行这两项检查，不能替代完整测试。
 
 `pnpm test:keys` 使用独立临时配置目录，验证原生安全存储、Key 导入导出和实际 loopback SSH 登录，需要可访问系统钥匙串。`WINSHAW_APP=/绝对路径/winshaw.app/Contents/MacOS/winshaw` 可将桌面回归指向打包应用。
+
+新增桌面回归中，`test:workspace` 验证连接按钮、分屏聚焦、字号和最大化布局；`test:wheel` 验证真实 Control+鼠标滚轮；`test:drag` 验证双栏拖放、确认与真实 SFTP 文件内容；`test:systems` 验证 SSH exec 识别与重启缓存。它们使用临时配置目录和本机 SSH/SFTP fixture；macOS、Windows、FreeBSD 图标案例由该 fixture 提供相应协议输出，未代表已在这些真实远端系统上验收。
 
 `pnpm package:mac` 优先复用本机已安装的 arm64 Electron 运行时，生成应用并做本地 ad-hoc 签名和严格校验。`pnpm package:intel` 提供 Intel 构建入口；当前未交付或验证 Intel 包。
 
