@@ -5,6 +5,8 @@ import { readFile } from 'node:fs/promises';
 import net from 'node:net';
 import { StringDecoder } from 'node:string_decoder';
 import type { AppEvent, AuthPrompt, ConnectionInfo, Credentials, HostKeyRequest, Session, TunnelRule } from '../shared/types';
+import type { RemoteSystem } from '../shared/remote-system';
+import { probeRemoteSystem } from './remote-system';
 
 interface Hooks {
   emit(event: AppEvent): void;
@@ -13,6 +15,7 @@ interface Hooks {
   resolveSession(id: string): Session | undefined;
   getCredentials(sessionId: string): Credentials | undefined;
   resolveSavedKey?(id: string): Promise<{ privateKey: string; passphrase?: string }>;
+  onRemoteSystem?(session: Session, system: RemoteSystem): void;
 }
 interface ActiveConnection {
   info: ConnectionInfo;
@@ -27,18 +30,20 @@ interface ActiveConnection {
   secrets: Set<string>;
   endpoint?: string;
   fail?: (error: Error) => void;
+  systemProbes: Set<AbortController>;
 }
 const MAX_LOG = 2 * 1024 * 1024;
 
 /** Owns transports independently of shell channels, so exiting a shell preserves SFTP. */
 export class SSHService {
   private readonly connections = new Map<string, ActiveConnection>();
+  private readonly systemEpochs = new Map<string, symbol>();
   constructor(private readonly hooks: Hooks) {}
 
   async connect(session: Session, credentials: Credentials = {}, jumpCredentialsOverride?: Credentials): Promise<ConnectionInfo> {
     const entry: ActiveConnection = {
       info: { id: randomUUID(), sessionId: session.id, name: session.name, host: session.host, username: session.username, status: 'connecting', startedAt: Date.now() },
-      client: new Client(), servers: new Set(), sockets: new Set(), log: '', ended: false, secrets: new Set(),
+      client: new Client(), servers: new Set(), sockets: new Set(), log: '', ended: false, secrets: new Set(), systemProbes: new Set(),
     };
     // Attach an error handler immediately, including during asynchronous key loading.
     entry.client.on('error', () => {});
@@ -61,6 +66,8 @@ export class SSHService {
       await this.openTunnels(entry, session.tunnels);
       this.assertOpen(entry);
       this.status(entry, 'ready');
+      this.detectRemoteSystem(entry, entry.client, session);
+      if (jump && entry.jump) this.detectRemoteSystem(entry, entry.jump, jump);
       return { ...entry.info };
     } catch (error) {
       const message = this.safeError(entry, error);
@@ -274,6 +281,17 @@ export class SSHService {
     socket.on('close', () => channel.destroy()); channel.on('close', () => socket.destroy());
     socket.pipe(channel).pipe(socket);
   }
+  private detectRemoteSystem(entry: ActiveConnection, client: SSHClient, session: Session): void {
+    if (entry.ended || !this.hooks.onRemoteSystem) return;
+    const token = Symbol(), controller = new AbortController(), snapshot = { ...session };
+    this.systemEpochs.set(session.id, token); entry.systemProbes.add(controller);
+    void probeRemoteSystem(client, controller.signal).then(system => {
+      if (system && !entry.ended && this.systemEpochs.get(session.id) === token) this.hooks.onRemoteSystem?.(snapshot, system);
+    }).catch(() => { /* Detection and cache failures must not affect the SSH transport. */ }).finally(() => {
+      entry.systemProbes.delete(controller);
+      if (this.systemEpochs.get(session.id) === token) this.systemEpochs.delete(session.id);
+    });
+  }
   private track(entry: ActiveConnection, channel: ClientChannel): void {
     entry.sockets.add(channel); channel.on('error', () => {}); channel.on('close', () => entry.sockets.delete(channel));
   }
@@ -286,6 +304,8 @@ export class SSHService {
   private cleanup(entry: ActiveConnection): void {
     if (entry.ended) return;
     entry.ended = true;
+    for (const controller of entry.systemProbes) controller.abort();
+    entry.systemProbes.clear();
     for (const server of entry.servers) server.close();
     for (const socket of entry.sockets) socket.destroy();
     entry.shell?.destroy(); entry.client.end(); entry.jump?.end();

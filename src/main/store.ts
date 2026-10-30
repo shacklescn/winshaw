@@ -3,6 +3,7 @@ import { homedir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { AppState, Bookmark, Credentials, ImportResult, Session, Settings, Snippet, TunnelRule } from '../shared/types';
+import { normalizeRemoteSystem, type RemoteSystem } from '../shared/remote-system';
 
 interface SecretCodec { encrypt(text: string): Promise<Buffer>; decrypt(buffer: Buffer): Promise<string> }
 const cleanString = (v: unknown, max = 1024) => typeof v === 'string' && v.length <= max && !/[\x00-\x1f\x7f]/.test(v);
@@ -52,7 +53,8 @@ export function normalizeSession(input: unknown): Session {
     tags:Array.isArray(s.tags)?s.tags.filter((t):t is string=>cleanString(t,60)).slice(0,20):[],
     keepalive:integer(s.keepalive,0,3600)?Number(s.keepalive):30,
     remotePath:typeof s.remotePath==='string' && s.remotePath?s.remotePath:'.',jumpSessionId,tunnels,
-    lastConnected:typeof s.lastConnected==='number' && Number.isFinite(s.lastConnected)?s.lastConnected:undefined
+    lastConnected:typeof s.lastConnected==='number' && Number.isFinite(s.lastConnected)?s.lastConnected:undefined,
+    remoteSystem:normalizeRemoteSystem(s.remoteSystem)
   };
 }
 
@@ -123,7 +125,9 @@ export class Store {
         input={...supplied,group};
       }
     }
-    const session=normalizeSession(input);const all=this.state.sessions.filter(s=>s.id!==session.id).concat(session);
+    const session=normalizeSession(input),previous=this.state.sessions.find(s=>s.id===session.id);
+    session.remoteSystem=previous?.host===session.host&&previous.port===session.port?previous.remoteSystem:undefined;
+    const all=this.state.sessions.filter(s=>s.id!==session.id).concat(session);
     if(session.jumpSessionId){const jump=all.find(s=>s.id===session.jumpSessionId);if(!jump)throw new Error('跳板会话不存在');if(jump.jumpSessionId)throw new Error('首版仅支持单级跳板');}
     if(all.some(s=>s.jumpSessionId===session.id) && session.jumpSessionId) throw new Error('首版不支持多级或循环跳板');
     this.commit({...this.state,sessions:all,groups:mergeGroups(this.state.groups,all)});return this.findSession(session.id)!;
@@ -152,6 +156,13 @@ export class Store {
     delete this.encrypted[id];this.secrets.delete(id);this.atomic('secrets.json',this.encrypted);this.persist();
   }
   markConnected(id:string){const s=this.state.sessions.find(s=>s.id===id);if(s){s.lastConnected=Date.now();this.persist();}}
+  rememberRemoteSystem(target:Session,input:RemoteSystem):boolean {
+    const system=normalizeRemoteSystem(input),current=this.state.sessions.find(s=>s.id===target.id);
+    if(!system||!current||current.host!==target.host||current.port!==target.port)return false;
+    if(current.remoteSystem?.family===system.family&&current.remoteSystem.distribution===system.distribution)return false;
+    this.commit({...this.state,sessions:this.state.sessions.map(s=>s.id===target.id?{...s,remoteSystem:system}:s)});
+    return true;
+  }
   private normalizeSettings(input:Partial<Settings>):Settings {
     const defaults=this.state.settings;
     return {theme:input.theme==='light'?'light':input.theme==='dark'?'dark':defaults.theme,
@@ -179,7 +190,7 @@ export class Store {
       result={sessions:items.map(normalizeSession),warnings:[]};}
     const ids=new Map<string,string>();for(const s of result.sessions){if(ids.has(s.id))throw new Error('导入文件包含重复会话 ID');ids.set(s.id,randomUUID());}
     result.sessions=result.sessions.map(s=>{
-      const {savedKeyId,...session}=s;
+      const {savedKeyId,remoteSystem,...session}=s;
       if(savedKeyId)result.warnings.push(`会话「${s.name}」使用本机保存的 Key，导入后请重新选择 Key。`);
       return {...session,id:ids.get(s.id)!,jumpSessionId:s.jumpSessionId?ids.get(s.jumpSessionId):undefined};
     });

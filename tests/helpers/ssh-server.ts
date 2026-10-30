@@ -10,7 +10,8 @@ import path from 'node:path';
 import net from 'node:net';
 import { StringDecoder } from 'node:string_decoder';
 
-export interface TestServerOptions { port?: number; keyboardInteractive?: boolean; passphrase?: string; keyType?: 'rsa' | 'ed25519' | 'ec'; privateKey?: string; onAuth?: () => void; }
+export interface TestExecResponse { stdout?: string; stderr?: string; code?: number; delayMs?: number; hang?: boolean; reject?: boolean }
+export interface TestServerOptions { port?: number; keyboardInteractive?: boolean; passphrase?: string; keyType?: 'rsa' | 'ed25519' | 'ec'; privateKey?: string; onAuth?: () => void; exec?: TestExecResponse | ((command: string) => TestExecResponse); }
 
 const execFileAsync = promisify(execFile);
 async function ed25519FixtureKey(passphrase = ''): Promise<string> {
@@ -39,6 +40,8 @@ export async function startTestServer(options: TestServerOptions = {}) {
   const sockets = new Set<net.Socket>();
   const forwards = new Set<net.Server>();
   const handles = new Set<FileHandle>();
+  const execCommands: string[] = [];
+  const execClosedCommands: string[] = [];
   const host = '127.0.0.1';
   const server = new Server({ hostKeys: [hostKey] }, client => {
     clients.add(client);
@@ -81,6 +84,22 @@ export async function startTestServer(options: TestServerOptions = {}) {
     client.on('session', accept => {
       const session = accept();
       let shell: any;
+      if (options.exec) session.on('exec', (acceptExec, rejectExec, info) => {
+        execCommands.push(info.command);
+        const response = typeof options.exec === 'function' ? options.exec(info.command) : options.exec!;
+        if (response.reject) { rejectExec?.(); return; }
+        const channel = acceptExec(); channel.on('error', () => {}); channel.resume();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        channel.once('close', () => { execClosedCommands.push(info.command); if (timer) clearTimeout(timer); });
+        if (response.hang) return;
+        const reply = () => {
+          if (channel.destroyed) return;
+          if (response.stdout) channel.write(response.stdout);
+          if (response.stderr) channel.stderr.write(response.stderr);
+          channel.exit(response.code ?? 0); channel.end();
+        };
+        if (response.delayMs) timer = setTimeout(reply, response.delayMs); else reply();
+      });
       session.on('pty', acceptPty => acceptPty?.());
       session.on('window-change', (acceptResize, _reject, info) => { acceptResize?.(); shell?.write(`\r\nSIZE ${info.cols}x${info.rows}\r\n`); });
       session.on('shell', acceptShell => {
@@ -135,5 +154,5 @@ export async function startTestServer(options: TestServerOptions = {}) {
   });
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(options.port ?? 0, host, resolve); });
   const port = (server.address() as net.AddressInfo).port;
-  return { host, port, username, password, root, privateKey, async close() { for (const client of clients) client.end(); for (const socket of sockets) socket.destroy(); for (const forward of forwards) forward.close(); for (const handle of handles) await handle.close().catch(() => {}); await new Promise<void>(resolve => server.close(() => resolve())); await rm(root, { recursive: true, force: true }); } };
+  return { host, port, username, password, root, privateKey, execCommands, execClosedCommands, async close() { for (const client of clients) client.end(); for (const socket of sockets) socket.destroy(); for (const forward of forwards) forward.close(); for (const handle of handles) await handle.close().catch(() => {}); await new Promise<void>(resolve => server.close(() => resolve())); await rm(root, { recursive: true, force: true }); } };
 }

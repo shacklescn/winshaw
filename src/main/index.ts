@@ -64,6 +64,7 @@ function initializeServices(){
     emit:event=>{if(event.type==='connection'&&['failed','disconnected','closing'].includes(event.connection.status))transfers?.failConnection(event.connection.id);emit(event);},
     resolveSession:id=>store.findSession(id),getCredentials:id=>store.getCredentials(id),
     resolveSavedKey:id=>{savedKey(id);return keyStore.resolve(id);},
+    onRemoteSystem:(session,system)=>{if(store.rememberRemoteSystem(session,system))changed();},
     confirmHost:request=>confirmHostKey(store,request,options=>dialog.showMessageBox(window!,options)),
     promptAuth:prompt=>window?promptAuthentication(window,prompt):Promise.resolve(null)
   });

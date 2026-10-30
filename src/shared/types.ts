@@ -1,5 +1,6 @@
 import type { AIConfig, AISaveConfig, AIRequest, AIReply } from './ai';
 import type { SavedSSHKey, ImportSSHKey } from './ssh-keys';
+import type { RemoteSystem } from './remote-system';
 export type AuthMethod = 'password' | 'key' | 'agent';
 export interface TunnelRule {
   id: string; kind: 'local' | 'remote'; bindPort: number; targetHost: string; targetPort: number;
@@ -8,7 +9,7 @@ export interface Session {
   id: string; name: string; group: string; host: string; port: number; username: string;
   auth: AuthMethod; privateKeyPath?: string; savedKeyId?: string; favorite: boolean; color: string;
   tags: string[]; keepalive: number; remotePath: string; jumpSessionId?: string;
-  tunnels: TunnelRule[]; lastConnected?: number; hasSavedSecret?: boolean;
+  tunnels: TunnelRule[]; lastConnected?: number; hasSavedSecret?: boolean; remoteSystem?: RemoteSystem;
 }
 export interface Credentials { password?: string; passphrase?: string; remember?: boolean }
 export interface Snippet { id: string; name: string; command: string }
