@@ -11,7 +11,7 @@ import net from 'node:net';
 import { StringDecoder } from 'node:string_decoder';
 
 export interface TestExecResponse { stdout?: string; stderr?: string; code?: number; delayMs?: number; hang?: boolean; reject?: boolean }
-export interface TestServerOptions { port?: number; keyboardInteractive?: boolean; passphrase?: string; keyType?: 'rsa' | 'ed25519' | 'ec'; privateKey?: string; onAuth?: () => void; exec?: TestExecResponse | ((command: string) => TestExecResponse); }
+export interface TestServerOptions { port?: number; keyboardInteractive?: boolean; passphrase?: string; keyType?: 'rsa' | 'ed25519' | 'ec'; privateKey?: string; onAuth?: () => void; exec?: TestExecResponse | ((command: string) => TestExecResponse); onPty?: (size: { cols: number; rows: number }) => void; onWindowChange?: (size: { cols: number; rows: number }) => void; }
 
 const execFileAsync = promisify(execFile);
 async function ed25519FixtureKey(passphrase = ''): Promise<string> {
@@ -100,8 +100,8 @@ export async function startTestServer(options: TestServerOptions = {}) {
         };
         if (response.delayMs) timer = setTimeout(reply, response.delayMs); else reply();
       });
-      session.on('pty', acceptPty => acceptPty?.());
-      session.on('window-change', (acceptResize, _reject, info) => { acceptResize?.(); shell?.write(`\r\nSIZE ${info.cols}x${info.rows}\r\n`); });
+      session.on('pty', (acceptPty, _reject, info) => { options.onPty?.({ cols: info.cols, rows: info.rows }); acceptPty?.(); });
+      session.on('window-change', (acceptResize, _reject, info) => { options.onWindowChange?.({ cols: info.cols, rows: info.rows }); acceptResize?.(); shell?.write(`\r\nSIZE ${info.cols}x${info.rows}\r\n`); });
       session.on('shell', acceptShell => {
         shell = acceptShell(); shell.on('error', () => {});
         const decoder = new StringDecoder('utf8');

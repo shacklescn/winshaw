@@ -29,6 +29,8 @@ interface ActiveConnection {
   ended: boolean;
   secrets: Set<string>;
   endpoint?: string;
+  geometry: { cols: number; rows: number };
+  appliedGeometry?: { cols: number; rows: number };
   fail?: (error: Error) => void;
   systemProbes: Set<AbortController>;
 }
@@ -43,7 +45,7 @@ export class SSHService {
   async connect(session: Session, credentials: Credentials = {}, jumpCredentialsOverride?: Credentials): Promise<ConnectionInfo> {
     const entry: ActiveConnection = {
       info: { id: randomUUID(), sessionId: session.id, name: session.name, host: session.host, username: session.username, status: 'connecting', startedAt: Date.now() },
-      client: new Client(), servers: new Set(), sockets: new Set(), log: '', ended: false, secrets: new Set(), systemProbes: new Set(),
+      client: new Client(), servers: new Set(), sockets: new Set(), log: '', ended: false, secrets: new Set(), systemProbes: new Set(), geometry: { cols: 100, rows: 30 },
     };
     // Attach an error handler immediately, including during asynchronous key loading.
     entry.client.on('error', () => {});
@@ -92,8 +94,11 @@ export class SSHService {
   }
   resize(id: string, cols: number, rows: number): void {
     const entry = this.connections.get(id);
-    if (!entry?.shell || entry.ended || !Number.isInteger(cols) || !Number.isInteger(rows) || cols < 1 || rows < 1 || cols > 1000 || rows > 1000) return;
+    if (!entry || entry.ended || !Number.isInteger(cols) || !Number.isInteger(rows) || cols < 1 || rows < 1 || cols > 1000 || rows > 1000) return;
+    entry.geometry = { cols, rows };
+    if (!entry.shell || entry.shell.destroyed || (entry.appliedGeometry?.cols === cols && entry.appliedGeometry.rows === rows)) return;
     entry.shell.setWindow(rows, cols, 0, 0);
+    entry.appliedGeometry = { cols, rows };
   }
   async getSFTP(id: string): Promise<SFTPWrapper> {
     const entry = this.connections.get(id);
@@ -214,11 +219,14 @@ export class SSHService {
     return new Promise((resolve, reject) => {
       const closed = () => reject(new Error('SSH closed while opening terminal'));
       entry.client.once('close', closed);
-      entry.client.shell({ term: 'xterm-256color', cols: 100, rows: 30 }, (error, shell) => {
+      const requested = { ...entry.geometry };
+      entry.client.shell({ term: 'xterm-256color', ...requested }, (error, shell) => {
         entry.client.removeListener('close', closed);
         if (error) { reject(new Error('Unable to open SSH terminal')); return; }
         if (entry.ended) { shell.destroy(); reject(new Error('Connection closed')); return; }
         entry.shell = shell;
+        entry.appliedGeometry = requested;
+        this.resize(entry.info.id, entry.geometry.cols, entry.geometry.rows);
         const decoder = new StringDecoder('utf8');
         const stderrDecoder = new StringDecoder('utf8');
         const output = (data: string) => {

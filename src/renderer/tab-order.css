@@ -1,0 +1,3 @@
+.connection-tab[draggable='true'] { cursor: grab; }
+.connection-tab[draggable='true']:active { cursor: grabbing; }
+.connection-tab.tab-drop-target { box-shadow: inset 3px 0 0 var(--accent); }

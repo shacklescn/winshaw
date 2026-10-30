@@ -52,6 +52,11 @@ function TerminalSurface({ connection, settings, visible, api, onInput, onSearch
   }, [connection.id, api]);
   useEffect(() => { const terminal = entry(connection.id).terminal; if (terminal) { terminal.options.fontSize = settings.fontSize; terminal.options.theme = terminalTheme(settings.theme); entry(connection.id).fit?.(); } }, [settings.fontSize, settings.theme, connection.id]);
   useEffect(() => { if (visible) { const frame = requestAnimationFrame(() => { entry(connection.id).fit?.(); if (focused) entry(connection.id).terminal?.focus(); }); return () => cancelAnimationFrame(frame); } }, [visible, focused, connection.id]);
+  useEffect(() => {
+    if (connection.status !== 'ready' || !visible) return;
+    const frame = requestAnimationFrame(() => entry(connection.id).fit?.());
+    return () => cancelAnimationFrame(frame);
+  }, [connection.status, visible, connection.id]);
   return <div className={`terminal-pane ${focused ? 'focused' : ''}`} style={{ display: visible ? undefined : 'none' }} onMouseDown={onFocus}><div className="terminal-pane-label"><span className={`status-dot ${connection.status}`}/><span>{connection.username}@{connection.host}</span><span className="terminal-protocol">SSH2 · xterm-256color</span></div><div className="terminal-mount" ref={container}/>{connection.status !== 'ready' && <div className="terminal-state"><span className={`status-dot ${connection.status}`}/>{connection.status === 'connecting' || connection.status === 'authenticating' ? '正在建立安全连接…' : connection.error || '连接已断开。可通过工具栏重新连接。'}</div>}</div>;
 }
 export function TerminalWorkspace({ connections, activeId, splitId, settings, api, onInput, searchOpen, setSearchOpen, focusId, setFocusId, visible }: { connections: ConnectionInfo[]; activeId?: string; splitId?: string; settings: Settings; api: WinshawAPI; onInput: (id: string, data: string) => void; searchOpen: boolean; setSearchOpen: (open: boolean) => void; focusId?: string; setFocusId: (id: string) => void; visible: boolean }) {
