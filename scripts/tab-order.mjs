@@ -24,6 +24,12 @@ try {
   await tab('C').dragTo(tab('A'));
   await waitUntil(async () => (await order()).join(',') === 'C,A,B', 'pointer drag reorders the terminal tabs');
   assert.equal(await page.locator('.connection-tab.active .tab-select').innerText(), 'C', 'dragging preserves active terminal');
+  await tab('C').dragTo(tab('B'));
+  await waitUntil(async () => (await order()).join(',') === 'A,B,C', 'dragging right reaches the final position', 2500);
+  await tab('A').dragTo(tab('C'));
+  await waitUntil(async () => (await order()).join(',') === 'B,C,A', 'first tab can move to the end', 2500);
+  await tab('A').dragTo(tab('B')); await tab('C').dragTo(tab('A'));
+  await waitUntil(async () => (await order()).join(',') === 'C,A,B', 'restore order for split test');
   await page.getByRole('button', { name: '双终端分屏', exact: true }).click();
   await page.getByRole('dialog').getByRole('button').filter({ has: page.locator('strong', { hasText: /^A$/ }) }).click();
   await tab('A').dragTo(tab('C'));
@@ -41,6 +47,8 @@ try {
   await tab('B').locator('.tab-close').click(); await waitUntil(async () => (await order()).length === 2, 'close after reordering');
   await tab('A').dispatchEvent('drop', { dataTransfer: stale });
   assert.deepEqual(await order(), ['A', 'C'], 'closed source cannot be reinserted by an old drag token');
+  await tab('A').dragTo(tab('C')); await waitUntil(async () => (await order()).join(',') === 'C,A', 'two tabs can move right', 2500);
+  await tab('C').dragTo(tab('A')); await waitUntil(async () => (await order()).join(',') === 'A,C', 'two tabs can swap back', 2500);
   assert.deepEqual(errors, []);
   console.log('PASS: pointer dragging reorders tabs while preserving active SSH terminal and split connections, terminal input and close still work');
 } finally {

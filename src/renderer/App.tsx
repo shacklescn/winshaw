@@ -34,7 +34,8 @@ export default function App() {
   const reorderTabs = (sourceId: string, targetId: string) => setConnections(previous => {
     const source = previous.find(item => item.id === sourceId);
     if (!source || sourceId === targetId || !previous.some(item => item.id === targetId)) return previous;
-    const next = previous.filter(item => item.id !== sourceId); next.splice(next.findIndex(item => item.id === targetId), 0, source); return next;
+    const targetIndex = previous.findIndex(item => item.id === targetId);
+    const next = previous.filter(item => item.id !== sourceId); next.splice(targetIndex, 0, source); return next;
   });
   const credentialReconnect = useRef<string | undefined>(undefined);
   const reconnectTabs = useRef(new Map<string, { oldId: string; wasSplit: boolean }>());
