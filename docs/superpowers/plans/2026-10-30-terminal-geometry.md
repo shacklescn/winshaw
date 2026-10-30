@@ -20,6 +20,6 @@
 - [x] Readline worker: 独立真PTY Bash helper+Electron脚本，旧包RED与新包GREEN、长prompt末尾“- ”/缩放/布局验证。
 - [x] Sidebar worker: root折叠与字号、旧包RED→新包GREEN，仅Sidebar/newCSS/newscript。
 - [x] Root: 标签拖拽排序与真实Electron RED→GREEN，保持连接、缓冲、分屏。
-- [ ] 独立审查、完整检查/最终包验证、DMG/签名/校验；文档及按既有授权发布源码和0.4.1安装包，保留0.4.0。
+- [x] 独立审查、完整检查/最终包验证、DMG/签名/校验；文档及按既有授权发布源码和0.4.1安装包，保留0.4.0。
 
 基线712cc39，复用已有隔离工作树，分支codex/terminal-geometry。Root持有main/ssh、Terminals、App、shared fixture callbacks、geometry unit、tab脚本/package/docs；两worker分别仅新readline helper/script与Sidebar/CSS/script，无共享编辑。

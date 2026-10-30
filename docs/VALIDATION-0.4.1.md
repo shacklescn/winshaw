@@ -36,3 +36,9 @@
 - 镜像：`release/winshaw-0.4.1-arm64.dmg`，137664885字节。
 - 镜像SHA-256：`17a878fd068f62aa290721e3527f38c11e6bc97eb6bff28495b2660e108a91e5`。
 - `SHA256SUMS`为90字节，文件SHA-256：`3351f15e2e38a970afa08da2ff55b379725ab8c2cf165ab8327aef7c4219444c`。
+
+## 发布核对
+
+2026-10-30 已发布 [GitHub Releases v0.4.1](https://github.com/shacklescn/winshaw/releases/tag/v0.4.1)，设为最新正式版本；源码标签为 `ed07595b138fe54696670d44c63a5cc399b04820`。后续文档提交仅补发布证据，不改变应用代码。
+
+草稿上传前后及正式发布后核对：两个附件均uploaded，大小和GitHub计算的digest均与上述本地SHA-256一致，标签指向本次验证源码。v0.4.0及旧附件保留。
