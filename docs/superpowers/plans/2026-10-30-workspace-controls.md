@@ -19,6 +19,6 @@
 - [x] Backend worker: remote-system shared/parser/probe、SSH hook、Store缓存与main持久化；真实SSH与Store RED→GREEN，原连接失败隔离。
 - [x] Files worker: 双栏token拖拽、目标高亮、复用确认队列，单元和真实Electron RED→GREEN。
 - [x] Root: toolbar动作/字号按钮/最大化布局、SystemIcon与Sidebar展示；真实Electron RED→GREEN，最小窗口和深浅主题检查。
-- [ ] 独立审查、完整tests/typecheck、最终arm64相关包内回归，签名/DMG/SHA；README/验证记录，按既有授权上传源码及对应Release，保留旧版。
+- [x] 独立审查、完整tests/typecheck、最终arm64相关包内回归，签名/DMG/SHA；README/验证记录，按既有授权上传源码及对应Release，保留旧版。
 
 基线33c251e，复用附属隔离工作树，branch codex/workspace-controls。Backend持有shared/main/tests fixture，Files持有Files.tsx及新file-drag.css/helper/tests/script，root持有App/SessionSidebar/SystemIcon、workspace-controls.css、UI脚本/package/docs。共享合同冻结后并行，无同文件交叉。

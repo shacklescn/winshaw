@@ -51,9 +51,8 @@ SSH 登录后在后台执行固定只读、无 PTY 的系统探测。POSIX 与 W
 
 构建目标为 Apple Silicon、macOS 13+ 本地测试应用，采用本地 ad-hoc 签名；未做 Apple Developer ID 签名或公证，未交付或验证 Intel 包，未在所有最低版本系统实测。历史版本及用户配置继续保留。
 
-## 发布核对：待补充
+## 发布核对
 
-- [ ] 源码远端分支/标签、完整提交 SHA 与最终包对应关系：待补充。
-- [ ] GitHub Release URL、发布状态与最新版本标记：待补充。
-- [ ] 附件名、uploaded 状态、大小、本地 SHA-256 与 GitHub digest 一致性：待补充。
-- [ ] 旧版 Release 及附件保留情况：待补充。
+2026-10-30 已发布 [GitHub Releases v0.4.0](https://github.com/shacklescn/winshaw/releases/tag/v0.4.0)，设为最新正式版本。标签对应完整源码提交 `78d6ef8715f476fc6a5eaccfdaba9d41abc7f57f`，包含最终功能、审查修正和包内验证说明；之后的文档提交仅补充发布证据，不改变应用代码。
+
+先上传草稿并核对，再发布后重新读取 GitHub API：两个附件均为 uploaded，镜像137660904字节、SHA256SUMS为90字节，GitHub计算的digest与上述本地SHA-256一致。源码标签与发布目标一致，v0.3.1及原附件保留。
