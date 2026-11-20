@@ -87,10 +87,15 @@ export class SSHService {
     this.cleanup(entry);
     this.status(entry, 'disconnected');
   }
-  write(id: string, data: string): void {
+  write(id: string, data: string | Buffer): void {
     const entry = this.connections.get(id);
     if (!entry || entry.info.status !== 'ready' || !entry.shell || entry.shell.destroyed) return;
     entry.shell.write(data);
+  }
+  writeBinary(id: string, data: unknown): void {
+    // xterm encodes classic mouse reports as ESC [ M followed by three single bytes.
+    if (typeof data !== 'string' || data.length !== 6 || !/^\x1b\[M[\x20-\xff][\x21-\xff]{2}$/.test(data)) return;
+    this.write(id, Buffer.from(data, 'latin1'));
   }
   resize(id: string, cols: number, rows: number): void {
     const entry = this.connections.get(id);

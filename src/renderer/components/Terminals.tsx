@@ -30,6 +30,8 @@ const terminalTheme = (_theme: Settings['theme']) => ({ background: '#283033', f
 
 function TerminalSurface({ connection, settings, visible, api, onInput, onSearch, focused, onFocus }: { connection: ConnectionInfo; settings: Settings; visible: boolean; api: WinshawAPI; onInput: (id: string, data: string) => void; onSearch: () => void; focused: boolean; onFocus: () => void }) {
   const container = useRef<HTMLDivElement>(null);
+  const lastWheelEvent = useRef<WheelEvent | null>(null);
+  const [scrolledBack, setScrolledBack] = useState(false);
   const latest = useRef({ onInput, onSearch, onFocus, connection }); latest.current = { onInput, onSearch, onFocus, connection };
   useEffect(() => {
     const node = container.current!;
@@ -43,12 +45,51 @@ function TerminalSurface({ connection, settings, visible, api, onInput, onSearch
     const fitNow = () => { if (node.clientWidth > 0 && node.clientHeight > 0) { try { fit.fit(); api.terminalResize(connection.id, terminal.cols, terminal.rows); } catch { /* Geometry can be zero during a workspace transition. */ } } };
     item.fit = fitNow;
     const observer = new ResizeObserver(fitNow); observer.observe(node);
-    const dataSubscription = terminal.onData(data => { if (latest.current.connection.status === 'ready') latest.current.onInput(connection.id, data); });
+    const dataSubscription = terminal.onData(data => {
+      if (latest.current.connection.status !== 'ready') return;
+      // xterm emits mouse reports and optional direction keys synchronously inside the wheel listener.
+      // eventPhase resets to NONE after dispatch, so later typing and pastes follow keyboard broadcasting.
+      if (lastWheelEvent.current && lastWheelEvent.current.eventPhase !== Event.NONE) api.terminalWrite(connection.id, data);
+      else latest.current.onInput(connection.id, data);
+    });
+    const binarySubscription = terminal.onBinary(data => {
+      if (latest.current.connection.status === 'ready') api.terminalWriteBinary(connection.id, data);
+    });
     terminal.attachCustomKeyEventHandler(event => { if (hasAppModifier(event) && event.key.toLowerCase() === 'f') { if (event.type === 'keydown') latest.current.onSearch(); return false; } return true; });
     const focus = () => latest.current.onFocus(); node.addEventListener('focusin', focus);
     fitNow();
-    return () => { observer.disconnect(); dataSubscription.dispose(); node.removeEventListener('focusin', focus); terminal.dispose(); if (registry.get(connection.id) === item) { item.terminal = undefined; item.fit = undefined; item.search = undefined; } };
+    return () => { observer.disconnect(); dataSubscription.dispose(); binarySubscription.dispose(); node.removeEventListener('focusin', focus); terminal.dispose(); if (registry.get(connection.id) === item) { item.terminal = undefined; item.fit = undefined; item.search = undefined; } };
     // Terminal lifetimes are tied to connection IDs, never to tab or workspace selection.
+  }, [connection.id, api]);
+  useEffect(() => {
+    const terminal = registry.get(connection.id)?.terminal;
+    if (!terminal) return;
+    terminal.attachCustomWheelEventHandler(event => {
+      // Without a wheel-reporting protocol, xterm turns alternate-screen scrolling into Up/Down keys.
+      const tracking = terminal.modes.mouseTrackingMode;
+      const reportsWheel = tracking !== 'none' && tracking !== 'x10';
+      lastWheelEvent.current = event;
+      return reportsWheel || terminal.buffer.active.type === 'normal' || settings.terminalWheelSendsArrows;
+    });
+  }, [connection.id, api, settings.terminalWheelSendsArrows]);
+  useEffect(() => {
+    const terminal = registry.get(connection.id)?.terminal;
+    if (!terminal) return;
+    let wasScrolledBack: boolean | undefined;
+    const update = () => {
+      const buffer = terminal.buffer.active;
+      const scrolled = buffer.type === 'normal' && buffer.viewportY < buffer.baseY;
+      if (scrolled !== wasScrolledBack) {
+        wasScrolledBack = scrolled;
+        setScrolledBack(scrolled);
+      }
+    };
+    update();
+    const scroll = terminal.onScroll(update);
+    const resize = terminal.onResize(update);
+    // Erasing saved lines (CSI 3 J) changes the viewport without a public scroll event.
+    const parsed = terminal.onWriteParsed(update);
+    return () => { scroll.dispose(); resize.dispose(); parsed.dispose(); };
   }, [connection.id, api]);
   useEffect(() => { const terminal = entry(connection.id).terminal; if (terminal) { terminal.options.fontSize = settings.fontSize; terminal.options.theme = terminalTheme(settings.theme); entry(connection.id).fit?.(); } }, [settings.fontSize, settings.theme, connection.id]);
   useEffect(() => { if (visible) { const frame = requestAnimationFrame(() => { entry(connection.id).fit?.(); if (focused) entry(connection.id).terminal?.focus(); }); return () => cancelAnimationFrame(frame); } }, [visible, focused, connection.id]);
@@ -57,7 +98,25 @@ function TerminalSurface({ connection, settings, visible, api, onInput, onSearch
     const frame = requestAnimationFrame(() => entry(connection.id).fit?.());
     return () => cancelAnimationFrame(frame);
   }, [connection.status, visible, connection.id]);
-  return <div className={`terminal-pane ${focused ? 'focused' : ''}`} style={{ display: visible ? undefined : 'none' }} onMouseDown={onFocus}><div className="terminal-pane-label"><span className={`status-dot ${connection.status}`}/><span>{connection.username}@{connection.host}</span><span className="terminal-protocol">SSH2 · xterm-256color</span></div><div className="terminal-mount" ref={container}/>{connection.status !== 'ready' && <div className="terminal-state"><span className={`status-dot ${connection.status}`}/>{connection.status === 'connecting' || connection.status === 'authenticating' ? '正在建立安全连接…' : connection.error || '连接已断开。可通过工具栏重新连接。'}</div>}</div>;
+  const scrollToBottom = () => {
+    const terminal = registry.get(connection.id)?.terminal;
+    terminal?.scrollToBottom();
+    terminal?.focus();
+  };
+  return <div className={`terminal-pane ${focused ? 'focused' : ''}`} style={{ display: visible ? undefined : 'none' }} onMouseDown={onFocus}>
+    <div className="terminal-pane-label">
+      <span className={`status-dot ${connection.status}`}/>
+      <span>{connection.username}@{connection.host}</span>
+      {scrolledBack
+        ? <button type="button" className="terminal-scroll-end" onClick={scrollToBottom}><ArrowDown size={13} aria-hidden="true"/>回到底部</button>
+        : <span className="terminal-protocol">SSH2 · xterm-256color</span>}
+    </div>
+    <div className="terminal-mount" ref={container}/>
+    {connection.status !== 'ready' && <div className="terminal-state">
+      <span className={`status-dot ${connection.status}`}/>
+      {connection.status === 'connecting' || connection.status === 'authenticating' ? '正在建立安全连接…' : connection.error || '连接已断开。可通过工具栏重新连接。'}
+    </div>}
+  </div>;
 }
 export function TerminalWorkspace({ connections, activeId, splitId, settings, api, onInput, searchOpen, setSearchOpen, focusId, setFocusId, visible }: { connections: ConnectionInfo[]; activeId?: string; splitId?: string; settings: Settings; api: WinshawAPI; onInput: (id: string, data: string) => void; searchOpen: boolean; setSearchOpen: (open: boolean) => void; focusId?: string; setFocusId: (id: string) => void; visible: boolean }) {
   const [query, setQuery] = useState(''); const [found, setFound] = useState(true); const [caseSensitive, setCaseSensitive] = useState(false);

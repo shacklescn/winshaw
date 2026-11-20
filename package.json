@@ -1,6 +1,6 @@
 {
   "name": "winshaw",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "SSH terminal and SFTP workspace for macOS",
   "private": true,
   "type": "module",
@@ -23,6 +23,8 @@
     "test:systems": "node --import tsx scripts/system-icons.mjs",
     "test:workspace": "node --import tsx scripts/workspace-controls.mjs",
     "test:wheel": "node --import tsx scripts/control-wheel.mjs",
+    "test:wheel-input": "node --import tsx scripts/terminal-wheel-input.mjs",
+    "test:preferences": "node --import tsx scripts/terminal-preferences.mjs",
     "test:drag": "node --import tsx scripts/file-drag.mjs",
     "test:host-key": "node --import tsx scripts/host-key-confirmation.mjs",
     "test:contrast": "node --import tsx scripts/terminal-contrast.mjs",

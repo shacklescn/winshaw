@@ -14,7 +14,13 @@ export interface Session {
 export interface Credentials { password?: string; passphrase?: string; remember?: boolean }
 export interface Snippet { id: string; name: string; command: string }
 export interface Bookmark { id: string; name: string; path: string; side: 'local' | 'remote'; sessionId?: string }
-export interface Settings { theme: 'dark' | 'light'; fontSize: number; localPath: string; showHidden: boolean }
+export interface Settings {
+  theme: 'dark' | 'light';
+  fontSize: number;
+  localPath: string;
+  showHidden: boolean;
+  terminalWheelSendsArrows: boolean;
+}
 export interface AppState { version: 1; sessions: Session[]; groups: string[]; snippets: Snippet[]; bookmarks: Bookmark[]; settings: Settings }
 export type ConnectionStatus = 'connecting' | 'authenticating' | 'ready' | 'disconnected' | 'failed' | 'closing';
 export interface ConnectionInfo {
@@ -48,7 +54,7 @@ export type AppEvent =
   | { type: 'transfer'; task: TransferTask }
   | { type: 'transfer-removed'; id: string }
   | { type: 'state'; state: AppState }
-  | { type: 'menu'; action: 'new-session' | 'files' | 'terminal' | 'search' | 'close-tab' };
+  | { type: 'menu'; action: 'new-session' | 'files' | 'terminal' | 'search' | 'close-tab' | 'terminal-preferences' };
 export interface ImportResult { sessions: Session[]; warnings: string[] }
 export interface Bootstrap { state: AppState; home: string; platform: string; version: string; connections: ConnectionInfo[]; transfers: TransferTask[] }
 export interface WinshawAPI {
@@ -75,6 +81,7 @@ export interface WinshawAPI {
   connect(sessionId: string, credentials?: Credentials): Promise<ConnectionInfo>;
   disconnect(connectionId: string): Promise<void>;
   terminalWrite(connectionId: string, data: string): void;
+  terminalWriteBinary(connectionId: string, data: string): void;
   terminalResize(connectionId: string, cols: number, rows: number): void;
   exportLog(connectionId: string): Promise<boolean>;
   listFiles(location: FileLocation): Promise<DirectoryListing>;

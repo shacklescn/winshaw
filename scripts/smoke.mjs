@@ -73,6 +73,7 @@ try{
   await page.getByRole('dialog').getByLabel('名称',{exact:true}).fill('验收片段');
   await page.getByRole('dialog').getByLabel('命令',{exact:true}).fill('echo snippet-winshaw');
   await page.getByRole('dialog').getByRole('button',{name:'保存片段',exact:true}).click();
+  await page.getByRole('dialog', {name:'命令片段',exact:true}).waitFor({state:'hidden'});
   assert.ok((await page.evaluate(()=>window.winshaw.bootstrap())).state.snippets.some(s=>s.name==='验收片段'&&s.command==='echo snippet-winshaw'));
   await page.getByRole('button',{name:'关闭组合输入',exact:true}).click();
   await page.getByRole('button',{name:'搜索终端 ⌘F',exact:true}).click();

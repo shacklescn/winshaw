@@ -13,6 +13,7 @@ const api:WinshawAPI={
   importSessions:f=>invoke('importSessions',f),exportSessions:()=>invoke('exportSessions'),
   connect:(id,c)=>invoke('connect',id,c),disconnect:id=>invoke('disconnect',id),
   terminalWrite:(id,data)=>ipcRenderer.send('winshaw:terminalWrite',id,data),
+  terminalWriteBinary:(id,data)=>ipcRenderer.send('winshaw:terminalWriteBinary',id,data),
   terminalResize:(id,cols,rows)=>ipcRenderer.send('winshaw:terminalResize',id,cols,rows),
   exportLog:id=>invoke('exportLog',id),listFiles:l=>invoke('listFiles',l),mutateFile:m=>invoke('mutateFile',m),
   readText:l=>invoke('readText',l),writeText:d=>invoke('writeText',d),

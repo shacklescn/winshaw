@@ -1,15 +1,15 @@
 # winshaw
 
-macOS 上的 SSH 终端、SFTP 文件工作区与 AI 助手。当前版本为 **0.4.1**，修复终端长命令光标错位，支持标签拖拽排序与会话树顶层折叠；提供常显断开/重新连接、终端字号按钮与 Control+滚轮、终端区域最大化、双栏文件拖放传输和远端系统图标；保留主机指纹变更确认、本机 SSH Key 库、多标签与 AI 面板。
+macOS 上的 SSH 终端、SFTP 文件工作区与 AI 助手。**0.4.2** 修复了滚轮意外翻出历史命令的问题，增加「回到底部」和 macOS 终端设置窗口。
 
 ## 运行
 
 - 下载：[GitHub Releases 安装包](https://github.com/shacklescn/winshaw/releases/latest)。
 - 系统：macOS 13 或以上，Apple Silicon（M 系列）。当前在本机 arm64 系统构建和验证；尚未在所有最低版本系统上实测。
-- 应用构建路径：`release/0.4.1/mac-arm64/winshaw.app`。
-- 安装镜像路径：`release/winshaw-0.4.1-arm64.dmg`；打开后将 winshaw 拖到 Applications。0.4.1 的包内验证与发布状态见 [验证记录](docs/VALIDATION-0.4.1.md)。
+- 应用构建路径：`release/0.4.2/mac-arm64/winshaw.app`。
+- 安装镜像路径：`release/winshaw-0.4.2-arm64.dmg`；打开后将 winshaw 拖到 Applications。滚轮修复和安装包检查见 [0.4.2 验证记录](docs/VALIDATION-0.4.2.md)。
 - 不需要另外安装 Node.js、Python 或 Xcode 即可运行打包应用。
-- 将应用复制到“应用程序”目录后打开。当前采用本地 ad-hoc 签名，未做 Apple Developer ID 签名与公证，属于本地测试版本。
+- 当前安装包使用本机临时签名，尚无 Apple 公证。确认来自本仓库 Releases 后，如首次打开提示“Apple 无法验证”，可到「系统设置 → 隐私与安全性」对 winshaw 选择「仍要打开」。[Apple 官方说明](https://support.apple.com/zh-cn/102445)
 
 创建 SSH 会话，填写主机、端口、用户名和认证方式。首次连接先核对服务器 SHA256 主机指纹。连接后可在“终端”和“文件”间切换；文件工作区左侧为本地、右侧为远端。
 
@@ -27,6 +27,12 @@ macOS 上的 SSH 终端、SFTP 文件工作区与 AI 助手。当前版本为 **
 - AI 命令建议、报错解释和日志分析；主动附加可编辑终端片段，复制回答或放入命令草稿，再选择目标发送。
 
 完整实现与验证范围见 [功能清单](docs/FEATURES.md)，终端尺寸与会话导航见 [0.4.1 验证记录](docs/VALIDATION-0.4.1.md)，工作区控制、双栏拖放和系统图标见 [0.4.0 验证记录](docs/VALIDATION-0.4.0.md)，指纹变更确认见 [0.3.1 验证记录](docs/VALIDATION-0.3.1.md)，SSH Key 库见 [0.3.0 验证记录](docs/VALIDATION-0.3.0.md)，分组交互见 [0.2.1 验证记录](docs/VALIDATION-0.2.1.md)，UI、AI 与包内验证见 [0.2.0 验证记录](docs/VALIDATION-0.2.0.md)，字号快捷键见 [0.1.4 验证记录](docs/VALIDATION-0.1.4.md)，Mac 关闭操作与私钥路径见 [0.1.3 验证记录](docs/VALIDATION-0.1.3.md)，目录颜色见 [0.1.2 验证记录](docs/VALIDATION-0.1.2.md)。
+
+### 0.4.2 终端滚轮与设置
+
+- 普通命令行中，上下滚动可回看输出。向上翻页后，点击终端右上角的「回到底部」即可继续输入。键盘 ↑ / ↓ 仍可翻命令历史。
+- 全屏程序启用鼠标时会收到自己的滚轮事件。未启用鼠标时，默认关闭滚轮模拟方向键。若某个全屏程序依赖旧行为，按 **⌘,** 打开「终端设置」并启用「用滚轮发送上下方向键」。升级旧配置也默认关闭此项。
+- 「应用菜单 → 工具 → 终端设置」集中提供滚轮、主题和字号设置，保存后立即生效。终端内按住 **Control** 滚动仍可调节字号。
 
 ### 0.4.1 终端输入与会话导航
 
@@ -119,7 +125,7 @@ AI 只提交你输入的问题和主动附加、预览后的上下文。可附�
 
 ## 开发与构建
 
-开发需要 Node.js 24、pnpm 11 和 macOS。依赖使用锁文件固定。`test:geometry` 另需本机 Python 3 与 Bash，以真实 PTY 验证 Readline；打包应用运行不需要它们。
+开发需要 Node.js 24、pnpm 11 和 macOS。依赖使用锁文件固定。`test:geometry` 另需本机 Python 3 与 Bash，以真实 PTY 验证 Readline。`test:wheel-input` 使用同一 PTY 和系统 Vim 验证滚轮。打包应用运行不需要这些测试工具。
 
 集成测试使用 macOS 自带的 `ssh-keygen`、`ssh-agent` 和 `ssh-add`，测试密钥仅用于本机 loopback 服务；打包应用不需要安装这些开发依赖。
 
@@ -150,6 +156,8 @@ pnpm test:tabs
 pnpm test:sidebar
 pnpm test:workspace
 pnpm test:wheel
+pnpm test:wheel-input
+pnpm test:preferences
 pnpm test:drag
 pnpm test:host-key
 pnpm test:contrast

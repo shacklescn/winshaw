@@ -93,7 +93,7 @@ export class Store {
   constructor(private directory:string,private codec?:SecretCodec) {
     mkdirSync(directory,{recursive:true,mode:0o700});
     this.state={version:1,sessions:[],groups:[],snippets:[{id:randomUUID(),name:'系统状态',command:'uptime'},{id:randomUUID(),name:'磁盘空间',command:'df -h'}],bookmarks:[],
-      settings:{theme:'light',fontSize:13,localPath:homedir(),showHidden:false}};
+      settings:{theme:'light',fontSize:13,localPath:homedir(),showHidden:false,terminalWheelSendsArrows:false}};
     const persisted=this.load('state.json');
     if(persisted){
       if(persisted.version!==1 || !Array.isArray(persisted.sessions)) throw new Error('配置版本无效或文件损坏，请备份配置目录后修复');
@@ -168,9 +168,10 @@ export class Store {
     return {theme:input.theme==='light'?'light':input.theme==='dark'?'dark':defaults.theme,
       fontSize:integer(input.fontSize,10,28)?input.fontSize!:defaults.fontSize,
       localPath:cleanString(input.localPath,4096)&&input.localPath?input.localPath:defaults.localPath,
-      showHidden:typeof input.showHidden==='boolean'?input.showHidden:defaults.showHidden};
+      showHidden:typeof input.showHidden==='boolean'?input.showHidden:defaults.showHidden,
+      terminalWheelSendsArrows:typeof input.terminalWheelSendsArrows==='boolean'?input.terminalWheelSendsArrows:defaults.terminalWheelSendsArrows};
   }
-  saveSettings(input:Partial<Settings>){this.state.settings=this.normalizeSettings(input);this.persist();return this.read();}
+  saveSettings(input:Partial<Settings>){this.commit({...this.state,settings:this.normalizeSettings(input)});return this.read();}
   private normalizeSnippets(input:Snippet[]):Snippet[]{
     if(input.length>500)throw new Error('快捷命令数量超限');
     return input.map(s=>{if(!cleanString(s.name,120)||typeof s.command!=='string'||s.command.length>65536||s.command.includes('\0'))throw new Error('快捷命令无效');return {id:identifier(s.id)?s.id:randomUUID(),name:s.name,command:s.command};});

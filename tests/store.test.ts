@@ -13,6 +13,28 @@ function secretCodec() {
   return {encrypt:async(text:string)=>{const iv=randomBytes(12);const c=createCipheriv('aes-256-gcm',key,iv);const b=Buffer.concat([c.update(text),c.final()]);return Buffer.concat([iv,c.getAuthTag(),b]);},
     decrypt:async(data:Buffer)=>{const d=createDecipheriv('aes-256-gcm',key,data.subarray(0,12));d.setAuthTag(data.subarray(12,28));return Buffer.concat([d.update(data.subarray(28)),d.final()]).toString();}};
 }
+test('wheel arrow compatibility is opt-in for old profiles and survives unrelated preference changes', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'winshaw-wheel-settings-'));
+  try {
+    writeFileSync(join(dir, 'state.json'), JSON.stringify({
+      version: 1, sessions: [sample], settings: { fontSize: 18, theme: 'dark' }
+    }));
+    const store = new Store(dir);
+    assert.equal(store.read().settings.terminalWheelSendsArrows, false);
+    store.saveSettings({ terminalWheelSendsArrows: true });
+    store.saveSettings({ fontSize: 19 });
+    const restored = new Store(dir);
+    assert.equal(restored.read().settings.terminalWheelSendsArrows, true);
+    assert.equal(restored.read().settings.theme, 'dark');
+    assert.equal(restored.read().settings.fontSize, 19);
+    restored.saveSettings({ terminalWheelSendsArrows: false });
+    restored.saveSettings({ terminalWheelSendsArrows: 'yes' as unknown as boolean });
+    assert.equal(new Store(dir).read().settings.terminalWheelSendsArrows, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('rejects invalid destination fields and tunnel ports before saving', () => {
   for (const patch of [{host:'host\nProxyCommand evil'},{port:0},{port:65536},{username:''},{auth:'shell'},
     {tunnels:[{id:'t',kind:'local',bindPort:22,targetHost:'localhost',targetPort:70000}]}]) {

@@ -115,6 +115,7 @@ function setupIPC(){
   });
   handle('disconnect',(id:string)=>ssh.disconnect(id));
   ipcMain.on('winshaw:terminalWrite',(event,id,data)=>{if(validSender(event)&&typeof id==='string'&&typeof data==='string'&&data.length<=1024*1024)ssh.write(id,data);});
+  ipcMain.on('winshaw:terminalWriteBinary',(event,id,data)=>{if(validSender(event)&&typeof id==='string')ssh.writeBinary(id,data);});
   ipcMain.on('winshaw:terminalResize',(event,id,cols,rows)=>{if(validSender(event)&&typeof id==='string')ssh.resize(id,cols,rows);});
   handle('exportLog',async(id:string)=>{const r=await dialog.showSaveDialog(window!,{title:'导出终端日志（包含终端输出，请留意敏感内容）',defaultPath:`winshaw-${Date.now()}.log`});if(r.canceled||!r.filePath)return false;await writeFile(r.filePath,ssh.getLog(id),{mode:0o600});return true;});
   handle('listFiles',l=>files.list(l));handle('mutateFile',m=>files.mutate(m));handle('readText',l=>files.readText(l));handle('writeText',d=>files.writeText(d));
@@ -141,7 +142,11 @@ function createWindow(){
 }
 function setupMenu(){
   const send=(action:Extract<AppEvent,{type:'menu'}>['action'])=>()=>emit({type:'menu',action});
-  const template:Electron.MenuItemConstructorOptions[]=[{label:'winshaw',submenu:[{role:'about'},{type:'separator'},{role:'services'},{type:'separator'},{role:'hide'},{role:'hideOthers'},{role:'unhide'},{type:'separator'},{role:'quit'}]},
+  const template:Electron.MenuItemConstructorOptions[]=[{label:'winshaw',submenu:[{role:'about'},
+    {label:'终端设置…',accelerator:'CmdOrCtrl+,',click:(_item,focusedWindow)=>{
+      if(window && (focusedWindow || BrowserWindow.getFocusedWindow())===window)emit({type:'menu',action:'terminal-preferences'});
+    }},
+    {type:'separator'},{role:'services'},{type:'separator'},{role:'hide'},{role:'hideOthers'},{role:'unhide'},{type:'separator'},{role:'quit'}]},
     {label:'文件',submenu:[{label:'新建会话',accelerator:'CmdOrCtrl+N',click:send('new-session')},{label:'终端工作区',accelerator:'CmdOrCtrl+1',click:send('terminal')},{label:'文件工作区',accelerator:'CmdOrCtrl+2',click:send('files')},{type:'separator'},
       {label:'关闭当前标签',accelerator:'CmdOrCtrl+W',click:(_item,focusedWindow)=>{
         const target=focusedWindow||BrowserWindow.getFocusedWindow();
