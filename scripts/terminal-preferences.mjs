@@ -21,7 +21,7 @@ try {
   const page = await app.firstWindow();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  const menu = page.getByRole('button', { name: '应用菜单', exact: true });
+  const menu = page.getByRole('menubar', { name: '应用菜单分组', exact: true });
   await menu.waitFor();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1060, 700));
   const preferences = page.getByRole('dialog', { name: '终端设置', exact: true });
@@ -37,8 +37,7 @@ try {
     item.click(item, window, {});
   }, shortcut);
 
-  await menu.click();
-  await page.getByRole('menubar').getByRole('menuitem', { name: '工具', exact: true }).click();
+  await menu.getByRole('menuitem', { name: '工具', exact: true }).click();
   const entry = page.getByRole('menu', { name: '工具菜单' }).getByRole('menuitem', { name: /终端设置/ });
   assert.equal(await entry.count(), 1, 'The Tools menu exposes terminal preferences');
   await entry.click();

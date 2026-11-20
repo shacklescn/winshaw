@@ -18,8 +18,10 @@ try {
   const errors = []; page.on('pageerror', error => errors.push(error.message));
   await page.getByRole('button', { name: '新建会话', exact: true }).first().waitFor();
   const toolbar = page.locator('.workspace-toolbar');
-  const disconnect = toolbar.getByRole('button', { name: '断开当前连接', exact: true });
-  const reconnect = toolbar.getByRole('button', { name: '重新连接', exact: true });
+  const connectionActions = page.getByRole('group', { name: '当前连接操作', exact:true });
+  const disconnect = connectionActions.getByRole('button', { name: '断开当前连接', exact: true });
+  const reconnect = connectionActions.getByRole('button', { name: '重新连接', exact: true });
+  const menubar = page.getByRole('menubar', { name:'应用菜单分组' });
   assert.equal(await disconnect.count(), 1, 'disconnect stays visible beside the application menu even without a tab');
   assert.equal(await reconnect.count(), 1, 'reconnect has its own persistent toolbar action');
   assert.equal(await disconnect.isDisabled(), true); assert.equal(await reconnect.isDisabled(), true);
@@ -27,9 +29,12 @@ try {
   const initial = await page.evaluate(({ id, password }) => window.winshaw.connect(id, { password }), { id: session.id, password: fixture.password });
   await waitUntil(() => disconnect.isEnabled(), 'connected toolbar');
   await page.locator('.sidebar .session-item').getByRole('img', { name: 'Ubuntu', exact: true }).waitFor();
-  const menuBox = await page.getByRole('button', { name: '应用菜单', exact: true }).boundingBox();
+  const menuBox = await menubar.getByRole('menuitem', { name:'帮助',exact:true }).boundingBox();
   const disconnectBox = await disconnect.boundingBox(), reconnectBox = await reconnect.boundingBox();
-  assert.ok(disconnectBox.x >= menuBox.x + menuBox.width && reconnectBox.x > disconnectBox.x, 'disconnect and reconnect are immediately right of the application menu');
+  assert.ok(disconnectBox.x >= menuBox.x + menuBox.width - 1 && reconnectBox.x >= disconnectBox.x + disconnectBox.width - 1,
+    'disconnect and reconnect follow the application menu');
+  for (const actionBox of [disconnectBox, reconnectBox])
+    assert.ok(Math.abs(actionBox.y + actionBox.height / 2 - menuBox.y - menuBox.height / 2) < 2, 'connection actions stay on the menu row');
   await disconnect.click();
   await waitUntil(async () => (await page.evaluate(() => window.winshaw.bootstrap())).connections.find(item => item.id === initial.id)?.status === 'disconnected', 'toolbar disconnect');
   assert.equal(await page.locator('.connection-tab').count(), 1, 'disconnect keeps the tab and terminal buffer');
@@ -49,14 +54,18 @@ try {
   await page.getByRole('button', { name: 'AI 助手', exact: true }).click();
   const pane = page.locator('.terminal-pane').filter({ visible: true }).last();
   const before = await pane.boundingBox();
-  const workspaceBox = await page.locator('.main-workspace').boundingBox();
+  const chromeBox = await page.locator('.desktop-chrome').boundingBox();
   for (const button of await toolbar.locator('button').all()) {
     if (!await button.isVisible()) continue;
     const box = await button.boundingBox();
-    assert.ok(box.x + box.width <= workspaceBox.x + workspaceBox.width + 1, 'toolbar remains inside the workspace when AI is open');
+    assert.ok(box.x >= chromeBox.x - 1 && box.x + box.width <= chromeBox.x + chromeBox.width + 1,
+      'toolbar stays inside the shared menu row when AI is open');
   }
   await toolbar.getByRole('button', { name: '最大化终端', exact: true }).click();
   await waitUntil(() => page.locator('.sidebar').isHidden(), 'maximized terminal hides sidebar');
+  await menubar.getByRole('menuitem', { name:'帮助',exact:true }).click();
+  await page.getByRole('menu', { name:'帮助菜单' }).waitFor();
+  await page.keyboard.press('Escape');
   assert.equal(await page.getByRole('complementary', { name: 'AI 助手', exact: true }).isVisible(), false);
   const after = await pane.boundingBox(); assert.ok(after.width > before.width && after.height > before.height, 'maximized terminal gains width and height');
   await pane.locator('.xterm-screen').click(); await page.keyboard.type('echo maximized-terminal'); await page.keyboard.press('Enter');
@@ -64,6 +73,14 @@ try {
   await waitUntil(() => page.locator('.sidebar').isVisible(), 'restore sidebar');
   assert.equal(await page.getByRole('complementary', { name: 'AI 助手', exact: true }).isVisible(), true, 'restore preserves the prior AI layout');
   const restored = await pane.boundingBox(); assert.ok(Math.abs(restored.width - before.width) < 4);
+  for (const [group, command] of [['窗口', '显示会话管理器'], ['工具', 'AI 助手']]) {
+    await toolbar.getByRole('button', {name:'最大化终端',exact:true}).click();
+    await menubar.getByRole('menuitem', {name:group,exact:true}).click();
+    await page.getByRole('menu', {name:`${group}菜单`}).getByRole('menuitem', {name:command,exact:true}).click();
+    await toolbar.getByRole('button', {name:'最大化终端',exact:true}).waitFor();
+    if (group === '窗口') await page.locator('.sidebar').waitFor();
+    else await page.getByRole('complementary', {name:'AI 助手',exact:true}).waitFor();
+  }
   await page.getByRole('button', { name: '关闭 AI 助手', exact: true }).click();
   const beforeSplit = (await page.evaluate(() => window.winshaw.bootstrap())).connections.find(item => item.status === 'ready');
   const other = await page.evaluate(({ id, password }) => window.winshaw.connect(id, { password }), { id: session.id, password: fixture.password });
@@ -84,16 +101,53 @@ try {
   await disconnect.click();
   await waitUntil(async () => (await page.evaluate(() => window.winshaw.bootstrap())).connections.find(item => item.id === other.id)?.status === 'disconnected', 'after ending split the toolbar acts on the visible terminal', 2500);
   assert.equal((await page.evaluate(() => window.winshaw.bootstrap())).connections.filter(item => item.status === 'ready').length, 1, 'the now-hidden other terminal remains connected');
+  const readyTab = page.locator('.connection-tab').filter({ has:page.locator('.status-dot.ready') });
+  await waitUntil(async () => await readyTab.count() === 1, 'disconnected tab status reaches the renderer');
+  await readyTab.locator('.tab-select').click();
   const artifacts = path.resolve('artifacts'); await mkdir(artifacts, { recursive: true });
   for (const theme of ['light', 'dark']) {
     await page.evaluate(theme => window.winshaw.saveSettings({ theme }), theme);
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(window => !window.getParentWindow()).setSize(1060, 700));
     await waitUntil(() => page.evaluate(theme => document.documentElement.dataset.theme === theme, theme), 'theme');
     for (const name of ['断开当前连接', '重新连接', '增大终端字号', '减小终端字号', '最大化终端']) {
-      const box = await toolbar.getByRole('button', { name, exact: true }).boundingBox(); assert.ok(box && box.x >= 0 && box.x + box.width <= 1060, `${name} fits minimum window`);
+      const box = await page.getByRole('button', { name, exact: true }).boundingBox(); assert.ok(box && box.x >= 0 && box.x + box.width <= 1060, `${name} fits minimum window`);
+    }
+    for (const item of await menubar.getByRole('menuitem').all()) {
+      await item.click({trial:true,timeout:2000});
+      assert.ok(await item.evaluate(node => {
+        const bounds = node.getBoundingClientRect();
+        return bounds.left >= 0 && bounds.right <= innerWidth;
+      }), 'all menu groups fit the minimum window');
     }
     await page.screenshot({ path: path.join(artifacts, `winshaw-workspace-controls-${theme}.png`) });
+    await menubar.getByRole('menuitem', { name:'工具',exact:true }).click();
+    const popup = page.getByRole('menu', { name:'工具菜单' });
+    assert.ok(await popup.evaluate(node => {
+      const bounds = node.getBoundingClientRect();
+      return bounds.bottom <= innerHeight && bounds.right <= innerWidth && bounds.left >= 0;
+    }), 'menu commands fit the minimum window');
+    for (const command of await popup.getByRole('menuitem').all()) {
+      if (await command.isEnabled()) await command.click({trial:true,timeout:2000});
+    }
+    await popup.getByRole('menuitem', {name:/终端设置/}).hover();
+    await page.screenshot({ path: path.join(artifacts, `winshaw-0.4.3-session-menubar-${theme}.png`) });
+    await page.keyboard.press('Escape');
   }
+  await page.getByRole('button', {name:'AI 助手',exact:true}).click();
+  await page.getByRole('button', {name:'模型设置',exact:true}).click();
+  await page.getByRole('dialog', {name:'模型设置',exact:true}).waitFor();
+  const fileGroup = menubar.getByRole('menuitem', {name:'文件',exact:true});
+  assert.ok(await fileGroup.evaluate(node => {
+    const bounds = node.getBoundingClientRect();
+    const top = document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2);
+    const backdrop = document.querySelector('[role="dialog"][aria-label="模型设置"]').closest('.modal-backdrop');
+    return backdrop.contains(top);
+  }), 'the model settings dialog covers the menu row at the minimum window size');
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog', {name:'模型设置',exact:true}).waitFor({state:'hidden'});
+  await fileGroup.click();
+  await page.getByRole('menu', {name:'文件菜单'}).waitFor();
+  await page.keyboard.press('Escape');
   assert.deepEqual(errors, []);
   console.log('PASS: persistent connection actions beside menu, actual disconnect/reconnect, font buttons, maximized terminal gains space and preserves SSH/layout, minimum-window themes');
 } finally {

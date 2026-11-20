@@ -14,10 +14,55 @@ try{
   await app.evaluate(({dialog},log)=>{dialog.showMessageBox=async()=>({response:1,checkboxChecked:false});dialog.showSaveDialog=async()=>({canceled:false,filePath:log});},path.join(profile,'terminal.log'));
   const page=await app.firstWindow();page.setDefaultTimeout(15000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await waitUntil(()=>page.evaluate(()=>!!window.winshaw),'preload');
-  await page.getByRole('button',{name:'应用菜单',exact:true}).click();
-  const menubar=page.getByRole('menubar',{name:'应用菜单分组'});
-  const openGroup=async name=>{if(await page.getByRole('button',{name:'应用菜单',exact:true}).getAttribute('aria-expanded')!=='true')await page.getByRole('button',{name:'应用菜单',exact:true}).click();await menubar.getByText(name,{exact:true}).click();};await menubar.waitFor({timeout:2000});
-  for(const name of ['文件','编辑','查看','工具','标签','窗口','帮助'])assert.equal(await menubar.getByText(name,{exact:true}).count(),1);
+  await page.getByRole('button', {name:'新建会话',exact:true}).first().waitFor();
+  const menubar = page.getByRole('menubar', {name:'应用菜单分组'});
+  assert.ok(await menubar.isVisible(), 'all seven menu groups must be visible on launch');
+  assert.equal(await page.getByRole('button', {name:'应用菜单',exact:true}).count(), 0, 'no second application-menu launcher');
+  const group = name => menubar.getByRole('menuitem', {name, exact:true});
+  const openGroup = name => group(name).click();
+  const groups = ['文件','编辑','查看','工具','标签','窗口','帮助'];
+  const boxes = [];
+  for (const name of groups) {
+    const trigger = group(name);
+    assert.equal(await trigger.count(), 1);
+    const box = await trigger.boundingBox();
+    assert.ok(box && box.width > 0 && box.height > 0, name);
+    boxes.push(box);
+  }
+  const sidebar = await page.locator('.session-manager-heading').boundingBox();
+  const titlebar = await page.locator('.titlebar').boundingBox();
+  assert.ok(boxes[0].x >= sidebar.x - 1 && boxes[0].x < sidebar.x + sidebar.width / 4,
+    'the menu row starts above the left session manager');
+  for (const [index, box] of boxes.entries()) {
+    assert.ok(box.y >= titlebar.y + titlebar.height - 1 && box.y + box.height <= sidebar.y + 1,
+      'menu groups sit below the title bar and above the sidebar heading');
+    assert.ok(Math.abs(box.y + box.height / 2 - boxes[0].y - boxes[0].height / 2) < 2, 'groups share one row');
+    if (index > 0) assert.ok(box.x >= boxes[index-1].x + boxes[index-1].width - 1, 'groups keep their horizontal order');
+  }
+  await group('文件').focus();
+  await page.keyboard.press('ArrowDown');
+  const fileMenu = page.getByRole('menu', {name:'文件菜单'});
+  await fileMenu.waitFor();
+  assert.ok(await fileMenu.getByRole('menuitem').first().evaluate(node => node === document.activeElement));
+  await page.keyboard.press('ArrowRight');
+  const editMenu = page.getByRole('menu', {name:'编辑菜单'});
+  await editMenu.waitFor();
+  assert.equal(await fileMenu.isVisible(), false);
+  await page.keyboard.press('Escape');
+  await editMenu.waitFor({state:'hidden'});
+  assert.ok(await group('编辑').evaluate(node => node === document.activeElement), 'Escape returns focus to the open group');
+  await page.keyboard.press('ArrowLeft');
+  assert.ok(await group('文件').evaluate(node => node === document.activeElement));
+  await openGroup('文件');
+  await openGroup('工具');
+  assert.equal(await page.getByRole('menu', {name:'工具菜单'}).isVisible(), true, 'a direct click on another group keeps its commands open');
+  await openGroup('工具');
+  assert.equal(await page.getByRole('menu').count(), 0, 'a second click on the same group dismisses its commands');
+  await openGroup('工具');
+  await group('标签').hover();
+  await page.getByRole('menu', {name:'标签菜单'}).waitFor();
+  await page.getByLabel('连接地址', {exact:true}).click();
+  assert.equal(await page.getByRole('menu').count(), 0, 'clicking outside dismisses the popup');
   await openGroup('帮助');
   await page.getByRole('menuitem',{name:/关于 winshaw/}).click();
   await page.getByRole('dialog').waitFor();await page.keyboard.press('Escape');
@@ -26,7 +71,9 @@ try{
   await page.getByRole('dialog').getByLabel('会话名称',{exact:true}).fill('menu input focus');
   await page.keyboard.press('Escape');
   await page.getByRole('button',{name:'切换会话管理器',exact:true}).click();assert.equal(await page.locator('.sidebar').isVisible(),false);
-  await page.getByRole('button',{name:'切换会话管理器',exact:true}).click();assert.equal(await page.locator('.sidebar').isVisible(),true);
+  await openGroup('窗口');
+  await page.getByRole('menu', {name:'窗口菜单'}).getByRole('menuitem', {name:'显示会话管理器',exact:true}).click();
+  await page.locator('.sidebar').waitFor();
   const address=page.getByLabel('连接地址',{exact:true});
   await address.fill(`${server.username}@${server.host}:${server.port}`);await address.press('Enter');
   const form=page.getByRole('dialog');

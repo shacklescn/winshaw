@@ -45,8 +45,8 @@ input, select, textarea { color: var(--text); background: var(--input); border: 
 .session-item:hover { background: var(--surface); }
 .session-item.active { background: var(--accent-dark); color: var(--accent-text); border-color: transparent; }
 .session-connect { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; text-align: left; padding: 8px 0; }
-.session-avatar { width: 20px; height: 26px; display: grid; place-items: center; position: relative; flex-shrink: 0; }
-.session-avatar i { position: absolute; bottom: 2px; right: -1px; width: 6px; height: 6px; border-radius: 50%; background: #69c696; border: 1px solid var(--sidebar); }
+.session-avatar { width: 26px; height: 28px; display: grid; place-items: center; position: relative; flex-shrink: 0; }
+.session-avatar i { position: absolute; bottom: 0; right: -1px; width: 7px; height: 7px; border-radius: 50%; background: #69c696; border: 1px solid var(--sidebar); }
 .session-item-text { min-width: 0; flex: 1; }
 .session-item-text strong { display: block; font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-item-text small { display: block; color: var(--subtle); font-size: 11px; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -75,7 +75,7 @@ input, select, textarea { color: var(--text); background: var(--input); border: 
 .tab-select > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab-close { padding: 4px; margin-right: 6px; color: var(--subtle); border-radius: 6px; line-height: 0; }
 .tab-close:hover { background: var(--surface-hover); color: var(--text); }
-.workspace-toolbar { min-width: 0; flex: 1; min-height: 46px; display: flex; align-items: center; gap: 3px; padding: 0; flex-shrink: 0; }
+.workspace-toolbar { min-width: 0; flex: 1; min-height: 43px; display: flex; align-items: center; gap: 3px; padding: 0; flex-shrink: 0; }
 .workspace-switch { display: flex; background: var(--sidebar); border: 1px solid var(--line-soft); padding: 2px; border-radius: 7px; flex-shrink: 0; }
 .workspace-switch button { display: flex; gap: 5px; align-items: center; padding: 5px 8px; border-radius: 5px; color: var(--muted); font-size: 13px; white-space: nowrap; }
 .workspace-switch button.selected { background: var(--surface-raised); color: var(--accent); box-shadow: 0 1px 3px #0002; }
@@ -363,23 +363,24 @@ input, select, textarea { color: var(--text); background: var(--input); border: 
 
 .session-group { margin-top: 3px; }
 
-.desktop-chrome { display: flex; align-items: center; flex: 0 0 auto; min-height: 47px; gap: 5px; padding: 0 9px; background: var(--bg); border-bottom: 1px solid var(--line-soft); }
-
-.application-menu { position: relative; flex-shrink: 0; z-index: 25; }
-
-.application-menu-toggle { height: 30px; display: flex; align-items: center; gap: 5px; padding: 0 7px; border-radius: 6px; color: var(--muted); font-size: 11px; white-space: nowrap; }
-
-.application-menu-toggle:hover, .application-menu-toggle.active { background: var(--surface-hover); color: var(--text); }
-
-.desktop-menubar { position: absolute; top: 36px; left: 0; display: flex; align-items: stretch; padding: 4px; background: var(--surface-raised); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); user-select: none; }
-
+.desktop-chrome {
+  position: relative;
+  z-index: 10;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+.desktop-menubar { display: flex; flex: none; align-items: center; gap: 1px; user-select: none; }
 .desktop-menu { position: relative; }
-
-.desktop-menu > button { height: 30px; padding: 0 10px; font-size: 13px; border-radius: 6px; white-space: nowrap; }
-
-.desktop-menu > button:hover, .desktop-menu > button.open { background: var(--accent-dark); color: var(--accent-text); }
-
-.desktop-menu-popup { position: absolute; left: 0; top: 35px; min-width: 230px; padding: 5px; background: var(--surface-raised); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); }
+.desktop-menu > button { height: 30px; padding: 0 8px; font-size: 13px; font-weight: 500; border-radius: 5px; white-space: nowrap; }
+.desktop-menu > button:hover { background: var(--surface-hover); }
+.desktop-menu > button[aria-expanded='true'] { background: var(--accent-dark); color: var(--accent-text); }
+.desktop-menu-popup { position: absolute; left: 0; top: calc(100% + 2px); min-width: 230px; padding: 5px; background: var(--surface-raised); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); }
 
 .desktop-menu-popup button { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 31px; padding: 0 10px 0 5px; white-space: nowrap; text-align: left; font-size: 13px; border-radius: 6px; }
 
@@ -512,8 +513,6 @@ input, select, textarea { color: var(--text); background: var(--input); border: 
   .workspace-toolbar .toolbar-separator { margin: 0 2px; }
   .workspace-toolbar > .icon-button { width: 26px; }
   .workspace-switch button { padding: 5px 6px; }
-  .application-menu-toggle { padding: 0 5px; }
-  .application-menu-toggle > span { display: none; }
   .safe-transfer, .toolbar-description { display: none; }
   .file-table-head, .file-row { grid-template-columns: minmax(65px, 1fr) 52px 78px; padding-left: 10px; padding-right: 10px; gap: 6px; }
   .broadcast-targets { width: 125px; }

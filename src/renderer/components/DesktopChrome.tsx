@@ -1,51 +1,112 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, ChevronDown, LockKeyhole, Menu } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { ArrowRight, LockKeyhole } from 'lucide-react';
 import type { Session } from '../../shared/types';
 
 export interface DesktopCommand { label: string; run: () => void; disabled?: boolean; shortcut?: string; checked?: boolean; }
 export interface DesktopMenu { label: string; commands: DesktopCommand[]; }
 
 export function DesktopChrome({ menus, children }: { menus: DesktopMenu[]; children: ReactNode }) {
-  const [expanded, setExpanded] = useState(false);
   const [open, setOpen] = useState<number | null>(null);
-  const root = useRef<HTMLDivElement>(null);
-  const toggle = useRef<HTMLButtonElement>(null);
+  const [tabStop, setTabStop] = useState(0);
+  const root = useRef<HTMLElement>(null);
   const triggers = useRef<(HTMLButtonElement | null)[]>([]);
   const popup = useRef<HTMLDivElement>(null);
-  const close = (restore = false) => { setOpen(null); setExpanded(false); if (restore) toggle.current?.focus(); };
+  const startAtEnd = useRef(false);
+  const openedByHover = useRef(false);
+
+  const enabledItems = () => Array.from(popup.current?.querySelectorAll<HTMLButtonElement>('button:enabled') ?? []);
+  const openGroup = (index: number, last = false) => {
+    openedByHover.current = false;
+    startAtEnd.current = last;
+    setTabStop(index);
+    setOpen(index);
+  };
+  const close = () => {
+    if (open !== null) triggers.current[open]?.focus();
+    setOpen(null);
+  };
+  useLayoutEffect(() => {
+    if (open === null) return;
+    const items = enabledItems();
+    (items.at(startAtEnd.current ? -1 : 0) ?? triggers.current[open])?.focus();
+  }, [open]);
   useEffect(() => {
-    if (!expanded) return;
-    const outside = (event: MouseEvent) => { if (!root.current?.contains(event.target as Node)) close(); };
-    document.addEventListener('mousedown', outside);
-    return () => document.removeEventListener('mousedown', outside);
-  }, [expanded]);
-  useEffect(() => { if (expanded && open === null) triggers.current[0]?.focus(); }, [expanded]);
-  useEffect(() => { if (open !== null) popup.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus(); }, [open]);
+    if (open === null) return;
+    const outside = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(null);
+    };
+    document.addEventListener('pointerdown', outside, true);
+    return () => document.removeEventListener('pointerdown', outside, true);
+  }, [open]);
+
+  const handleKeys = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const key = event.key;
+    const current = open ?? tabStop;
+    if (key === 'Tab') {
+      if (open !== null) close();
+      return;
+    }
+    if (key === 'Escape' && open !== null) {
+      close();
+    } else if (key === 'ArrowLeft' || key === 'ArrowRight' || (open === null && (key === 'Home' || key === 'End'))) {
+      let next = (current + (key === 'ArrowLeft' ? -1 : 1) + menus.length) % menus.length;
+      if (key === 'Home') next = 0;
+      if (key === 'End') next = menus.length - 1;
+      if (open === null) triggers.current[next]?.focus();
+      else openGroup(next);
+    } else if (key === 'ArrowDown' || key === 'ArrowUp' || (open !== null && (key === 'Home' || key === 'End'))) {
+      if (open === null) {
+        openGroup(current, key === 'ArrowUp');
+      } else {
+        const items = enabledItems();
+        if (items.length) {
+          const selected = items.indexOf(document.activeElement as HTMLButtonElement);
+          let next = (selected + (key === 'ArrowUp' ? -1 : 1) + items.length) % items.length;
+          if (key === 'Home') next = 0;
+          if (key === 'End') next = items.length - 1;
+          items[next]?.focus();
+        }
+      }
+    } else {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
   return <div className="desktop-chrome">
-    <div className="application-menu" ref={root} onKeyDown={event => {
-      if (!expanded) return;
-      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); if (open !== null) { triggers.current[open]?.focus(); setOpen(null); } else close(true); }
-      if (event.key === 'Tab') close();
-      if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
-        event.preventDefault();
-        const current = open ?? triggers.current.indexOf(document.activeElement as HTMLButtonElement);
-        const next = ((current < 0 ? 0 : current) + (event.key === 'ArrowRight' ? 1 : menus.length - 1)) % menus.length;
-        if (open !== null) setOpen(next); else triggers.current[next]?.focus();
-      }
-      if (open !== null && (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End')) {
-        event.preventDefault();
-        const items = Array.from(popup.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') || []);
-        const current = items.indexOf(document.activeElement as HTMLButtonElement);
-        const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (current + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length;
-        items[next]?.focus();
-      }
-    }}>
-      <button ref={toggle} className={`application-menu-toggle ${expanded ? 'active' : ''}`} aria-label="应用菜单" aria-expanded={expanded} aria-controls="application-menubar" onClick={() => { if (expanded) close(true); else setExpanded(true); }} onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); setExpanded(true); setOpen(0); } }}><Menu size={15}/><span>应用菜单</span><ChevronDown size={12}/></button>
-      {expanded && <nav id="application-menubar" className="desktop-menubar" role="menubar" aria-label="应用菜单分组">{menus.map((menu, index) => <div className="desktop-menu" key={menu.label}>
-        <button ref={node => { triggers.current[index] = node; }} role="menuitem" aria-haspopup="menu" aria-expanded={open === index} className={open === index ? 'open' : ''} onClick={() => setOpen(open === index ? null : index)} onMouseEnter={() => { if (open !== null) setOpen(index); }} onKeyDown={event => { if (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); setOpen(index); } }}>{menu.label}</button>
-        {open === index && <div ref={popup} className="desktop-menu-popup" role="menu" aria-label={`${menu.label}菜单`}>{menu.commands.map(command => <button role="menuitem" key={command.label} disabled={command.disabled} onClick={() => { close(true); command.run(); }}><span className="menu-check">{command.checked ? '✓' : ''}</span><span>{command.label}</span>{command.shortcut && <kbd>{command.shortcut}</kbd>}</button>)}</div>}
-      </div>)}</nav>}
-    </div>
+    <nav ref={root} className="desktop-menubar" role="menubar" aria-label="应用菜单分组" onKeyDown={handleKeys}
+      onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(null); }}>
+      {menus.map((menu, index) => <div className="desktop-menu" role="none" key={menu.label}>
+        <button type="button" ref={node => { triggers.current[index] = node; }} role="menuitem" aria-haspopup="menu"
+          tabIndex={tabStop === index ? 0 : -1} aria-expanded={open === index}
+          aria-controls={open === index ? `app-menu-${index}` : undefined} onFocus={() => setTabStop(index)}
+          onClick={() => {
+            if (open !== index) openGroup(index);
+            else if (openedByHover.current) {
+              openedByHover.current = false;
+              enabledItems()[0]?.focus();
+            } else close();
+          }}
+          onPointerEnter={event => {
+            if (event.pointerType === 'mouse' && open !== null && open !== index) {
+              openGroup(index);
+              openedByHover.current = true;
+            }
+          }}>
+          {menu.label}
+        </button>
+        {open === index && <div id={`app-menu-${index}`} ref={popup} className="desktop-menu-popup" role="menu" aria-label={`${menu.label}菜单`}>
+          {menu.commands.map(command => <button type="button" role="menuitem" key={command.label} tabIndex={-1}
+            disabled={command.disabled} onClick={() => { close(); command.run(); }}>
+            <span className="menu-check" aria-hidden="true">{command.checked ? '✓' : ''}</span>
+            <span>{command.label}</span>{command.shortcut && <kbd>{command.shortcut}</kbd>}
+          </button>)}
+        </div>}
+      </div>)}
+    </nav>
+    <span className="toolbar-separator" aria-hidden="true"/>
     {children}
   </div>;
 }

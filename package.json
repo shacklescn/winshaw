@@ -1,6 +1,6 @@
 {
   "name": "winshaw",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "SSH terminal and SFTP workspace for macOS",
   "private": true,
   "type": "module",
