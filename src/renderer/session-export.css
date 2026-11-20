@@ -1,0 +1,25 @@
+.session-export { display: flex; flex-direction: column; gap: 12px; }
+.export-actions, .export-group-row, .export-group-row label, .export-session-row { display: flex; align-items: center; gap: 8px; }
+.export-actions > span, .export-footer > span { margin-right: auto; color: var(--muted); }
+.export-actions button, .export-jumps button { color: var(--accent-text); font-weight: 550; border-radius: 4px; }
+.export-tree { min-height: 88px; max-height: min(48vh, 420px); overflow: auto; border: 1px solid var(--line); border-radius: 7px; }
+.export-tree > p { padding: 0 12px; }
+.export-group + .export-group { border-top: 1px solid var(--line-soft); }
+.export-group-row { background: var(--sidebar); gap: 0; padding: 0 10px 0 4px; }
+.export-group-row label { flex: 1; min-width: 0; min-height: 36px; }
+.export-group-row label, .export-session-row { cursor: pointer; }
+.export-tree input { padding: 0; width: 15px; height: 15px; margin: 0; flex: none; accent-color: var(--accent); }
+.export-tree label > svg { flex: none; color: var(--muted); }
+.export-group-row strong, .export-session-row span, .export-session-row small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.export-group-row strong { font-weight: 550; }
+.export-group-row small, .export-session-row small { margin-left: auto; color: var(--muted); font-size: 11px; }
+.export-group-row small { flex: none; }
+.export-expand { width: 24px; height: 28px; display: grid; place-items: center; padding: 0; color: var(--muted); border-radius: 4px; }
+.export-expand:hover, .export-session-row:hover, .export-session-row:focus-within { background: var(--surface-hover); }
+.export-session-row { min-height: 32px; padding: 0 10px 0 49px; }
+.export-session-row small { max-width: 48%; }
+.export-footer > span { font-size: 12px; font-variant-numeric: tabular-nums; }
+.export-jumps { padding: 10px 12px; background: var(--warning-bg); color: var(--warning-text); border: 1px solid var(--warning-line); border-radius: 7px; font-size: 12px; line-height: 1.5; }
+.export-jumps ul { margin: 4px 0; padding-left: 18px; max-height: 70px; overflow: auto; overflow-wrap: anywhere; }
+.export-jumps p { margin: 4px 0; }
+.export-jumps button { padding: 0; }

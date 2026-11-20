@@ -1,5 +1,5 @@
 import {app,BrowserWindow,dialog,ipcMain,Menu,net,nativeTheme,protocol,safeStorage,shell} from 'electron';
-import {readFile,writeFile} from 'node:fs/promises';
+import {mkdtemp,readFile,rename,rm,writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -98,7 +98,22 @@ function setupIPC(){
     if(r.canceled||!r.filePaths[0])return null;
     const result=store.importSessions(await readFile(r.filePaths[0],'utf8'),format as 'json'|'openssh');changed();return result;
   });
-  handle('exportSessions',async()=>{const r=await dialog.showSaveDialog(window!,{title:'导出会话（不含密码和私钥内容）',defaultPath:'winshaw-sessions.json',filters:[{name:'JSON',extensions:['json']}]});if(r.canceled||!r.filePath)return false;await writeFile(r.filePath,store.exportSessions(),{mode:0o600});return true;});
+  handle('exportSessions',async selection=>{
+    const snapshot = store.exportSessions(selection);
+    const result = await dialog.showSaveDialog(window!, {
+      title: '导出会话（不含密码和私钥内容）', defaultPath: 'winshaw-sessions.json', filters: [{name:'JSON',extensions:['json']}]
+    });
+    if (result.canceled || !result.filePath) return false;
+    const stagingDirectory = await mkdtemp(path.join(path.dirname(result.filePath), '.winshaw-export-'));
+    try {
+      const temporary = path.join(stagingDirectory, 'sessions.json');
+      await writeFile(temporary, snapshot, {mode:0o600});
+      await rename(temporary, result.filePath);
+    } finally {
+      await rm(stagingDirectory, {recursive:true,force:true});
+    }
+    return true;
+  });
   handle('connect',async(id:string,input:unknown)=>{
     const s=store.findSession(id);if(!s)throw new Error('会话不存在');
     let jumpCredentials:Credentials|undefined;

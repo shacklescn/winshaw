@@ -10,7 +10,7 @@ const api:WinshawAPI={
   saveSession:(s,c)=>invoke('saveSession',s,c),deleteSession:id=>invoke('deleteSession',id),
   createGroup:name=>invoke('createGroup',name),renameGroup:(name,nextName)=>invoke('renameGroup',name,nextName),deleteGroup:name=>invoke('deleteGroup',name),
   saveSettings:s=>invoke('saveSettings',s),saveSnippets:s=>invoke('saveSnippets',s),saveBookmarks:b=>invoke('saveBookmarks',b),
-  importSessions:f=>invoke('importSessions',f),exportSessions:()=>invoke('exportSessions'),
+  importSessions:f=>invoke('importSessions',f),exportSessions:selection=>invoke('exportSessions',selection),
   connect:(id,c)=>invoke('connect',id,c),disconnect:id=>invoke('disconnect',id),
   terminalWrite:(id,data)=>ipcRenderer.send('winshaw:terminalWrite',id,data),
   terminalWriteBinary:(id,data)=>ipcRenderer.send('winshaw:terminalWriteBinary',id,data),

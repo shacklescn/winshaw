@@ -56,6 +56,12 @@ export type AppEvent =
   | { type: 'state'; state: AppState }
   | { type: 'menu'; action: 'new-session' | 'files' | 'terminal' | 'search' | 'close-tab' | 'terminal-preferences' };
 export interface ImportResult { sessions: Session[]; warnings: string[] }
+export interface ExportSessionSelection {
+  sessionIds: string[];
+  /** Explicit group metadata, including empty groups. Member sessions are selected by ID. */
+  groups: string[];
+  omitUnselectedJumpLinks?: boolean;
+}
 export interface Bootstrap { state: AppState; home: string; platform: string; version: string; connections: ConnectionInfo[]; transfers: TransferTask[] }
 export interface WinshawAPI {
   listSSHKeys(): Promise<SavedSSHKey[]>;
@@ -77,7 +83,7 @@ export interface WinshawAPI {
   saveSnippets(snippets: Snippet[]): Promise<AppState>;
   saveBookmarks(bookmarks: Bookmark[]): Promise<AppState>;
   importSessions(format: 'json' | 'openssh'): Promise<ImportResult | null>;
-  exportSessions(): Promise<boolean>;
+  exportSessions(selection?: ExportSessionSelection): Promise<boolean>;
   connect(sessionId: string, credentials?: Credentials): Promise<ConnectionInfo>;
   disconnect(connectionId: string): Promise<void>;
   terminalWrite(connectionId: string, data: string): void;

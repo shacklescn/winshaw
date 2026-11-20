@@ -1,13 +1,13 @@
 # winshaw
 
-macOS 上的 SSH 终端、SFTP 文件工作区与 AI 助手。**0.4.3** 将七组应用菜单移到会话管理器上方，点击组名即可选择命令。
+macOS 上的 SSH 终端、SFTP 文件工作区与 AI 助手。**0.4.4** 支持拖动调整会话栏宽度，并可按分组或单个会话选择导出内容。
 
 ## 运行
 
 - 下载：[GitHub Releases 安装包](https://github.com/shacklescn/winshaw/releases/latest)。
 - 系统：macOS 13 或以上，Apple Silicon（M 系列）。当前在本机 arm64 系统构建和验证；尚未在所有最低版本系统上实测。
-- 应用构建路径：`release/0.4.3/mac-arm64/winshaw.app`。
-- 安装镜像为 `release/winshaw-0.4.3-arm64.dmg`。打开镜像，将 winshaw 拖入「应用程序」。[0.4.3 验证记录](docs/VALIDATION-0.4.3.md)
+- 应用构建路径：`release/0.4.4/mac-arm64/winshaw.app`。
+- 安装镜像为 `release/winshaw-0.4.4-arm64.dmg`。打开镜像，将 winshaw 拖入「应用程序」。[0.4.4 验证记录](docs/VALIDATION-0.4.4.md)
 - 不需要另外安装 Node.js、Python 或 Xcode 即可运行打包应用。
 - 当前安装包使用本机临时签名，尚无 Apple 公证。确认来自本仓库 Releases 后，如首次打开提示“Apple 无法验证”，可到「系统设置 → 隐私与安全性」对 winshaw 选择「仍要打开」。[Apple 官方说明](https://support.apple.com/zh-cn/102445)
 
@@ -27,6 +27,14 @@ macOS 上的 SSH 终端、SFTP 文件工作区与 AI 助手。**0.4.3** 将七�
 - AI 命令建议、报错解释和日志分析；主动附加可编辑终端片段，复制回答或放入命令草稿，再选择目标发送。
 
 完整实现与验证范围见 [功能清单](docs/FEATURES.md)，终端滚轮与设置见 [0.4.2 验证记录](docs/VALIDATION-0.4.2.md)，终端尺寸与会话导航见 [0.4.1 验证记录](docs/VALIDATION-0.4.1.md)，工作区控制、双栏拖放和系统图标见 [0.4.0 验证记录](docs/VALIDATION-0.4.0.md)，指纹变更确认见 [0.3.1 验证记录](docs/VALIDATION-0.3.1.md)，SSH Key 库见 [0.3.0 验证记录](docs/VALIDATION-0.3.0.md)，分组交互见 [0.2.1 验证记录](docs/VALIDATION-0.2.1.md)，UI、AI 与包内验证见 [0.2.0 验证记录](docs/VALIDATION-0.2.0.md)，字号快捷键见 [0.1.4 验证记录](docs/VALIDATION-0.1.4.md)，Mac 关闭操作与私钥路径见 [0.1.3 验证记录](docs/VALIDATION-0.1.3.md)，目录颜色见 [0.1.2 验证记录](docs/VALIDATION-0.1.2.md)。
+
+### 0.4.4 会话栏与选择导出
+
+鼠标移到左侧会话管理器与工作区的交界处，出现左右调整光标后即可拖动。终端随拖动重新换行，文件工作区共用这一宽度。重开应用后会恢复上次选定的宽度。
+
+点击侧栏底部的「导出」或「文件 → 导出会话」。勾选组名可选择整组，勾选会话可只导出部分，也可以跨组混选。例如，选中「测试环境」整组，再勾选「生产环境」中的两个会话，就能把这些配置一同保存为 JSON。需要备份全部会话时选择「全选」。
+
+若选中的会话依赖范围外的跳板，可以一并选中跳板，也可以仅导出所选会话并在导出副本中移除相应关联。本机原会话配置会保留。SSH 密码和私钥内容仍由独立的凭据存储管理。
 
 ### 0.4.3 横向菜单栏
 
@@ -160,6 +168,8 @@ pnpm test:systems
 pnpm test:geometry
 pnpm test:tabs
 pnpm test:sidebar
+pnpm test:sidebar-resize
+pnpm test:session-export
 pnpm test:workspace
 pnpm test:wheel
 pnpm test:wheel-input

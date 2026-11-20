@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { homedir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import type { AppState, Bookmark, Credentials, ImportResult, Session, Settings, Snippet, TunnelRule } from '../shared/types';
+import type { AppState, Bookmark, Credentials, ExportSessionSelection, ImportResult, Session, Settings, Snippet, TunnelRule } from '../shared/types';
 import { normalizeRemoteSystem, type RemoteSystem } from '../shared/remote-system';
 
 interface SecretCodec { encrypt(text: string): Promise<Buffer>; decrypt(buffer: Buffer): Promise<string> }
@@ -199,7 +199,35 @@ export class Store {
     const sessions=[...this.state.sessions,...result.sessions];
     this.commit({...this.state,sessions,groups:mergeGroups([...this.state.groups,...groups],sessions)});return result;
   }
-  exportSessions(){return JSON.stringify({version:1,sessions:this.state.sessions,groups:this.state.groups},null,2);}
+  exportSessions(selection?: ExportSessionSelection): string {
+    let { sessions, groups } = this.state;
+    if (selection !== undefined) {
+      if (!selection || !Array.isArray(selection.sessionIds) || !Array.isArray(selection.groups) ||
+          (selection.omitUnselectedJumpLinks !== undefined && typeof selection.omitUnselectedJumpLinks !== 'boolean')) {
+        throw new Error('导出选择无效。');
+      }
+      const sessionIds = new Set(selection.sessionIds);
+      const selectedGroups = new Set(selection.groups);
+      if (!sessionIds.size && !selectedGroups.size) throw new Error('请选择要导出的会话或分组。');
+      const currentGroups = new Set(groups);
+      for (const group of selectedGroups) {
+        if (!currentGroups.has(group)) throw new Error('所选分组已更改，请重新选择。');
+      }
+      sessions = sessions.filter(session => sessionIds.has(session.id));
+      if (sessions.length !== sessionIds.size) throw new Error('所选会话已更改，请重新选择。');
+      sessions = sessions.map(session => {
+        if (session.group) selectedGroups.add(session.group);
+        if (!session.jumpSessionId || sessionIds.has(session.jumpSessionId)) return session;
+        if (!selection.omitUnselectedJumpLinks) {
+          const jump = this.state.sessions.find(item => item.id === session.jumpSessionId);
+          throw new Error(`「${session.name}」使用了未选择的跳板「${jump?.name ?? session.jumpSessionId}」。请选中跳板或确认移除导出副本中的引用。`);
+        }
+        return { ...session, jumpSessionId: undefined };
+      });
+      groups = groups.filter(group => selectedGroups.has(group));
+    }
+    return JSON.stringify({ version: 1, sessions, groups }, null, 2);
+  }
   async initializeSecrets(){
     if(!this.codec)return;
     for(const [id,encrypted]of Object.entries(this.encrypted)){

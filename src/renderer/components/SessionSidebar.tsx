@@ -3,6 +3,7 @@ import { ArrowRight, ChevronDown, ChevronRight, CircleHelp, Clock3, Download, Fo
 import type { AppState, ConnectionInfo, Session, WinshawAPI } from '../../shared/types';
 import { Button, ErrorMessage, Field, IconButton, Modal, Spinner, errorText } from './ui';
 import { SystemIcon } from './SystemIcon';
+import { SessionSidebarFrame } from './SessionSidebarFrame';
 import '../sidebar-groups.css';
 
 interface Props {
@@ -87,7 +88,7 @@ export function SessionSidebar({ open, state, connections, activeSessionId, sear
     { label: '展开全部分组', icon: <ChevronDown size={15}/>, disabled: !visibleGroups.length, run: () => setCollapsed([]) },
     { label: '收起全部分组', icon: <ChevronRight size={15}/>, disabled: !visibleGroups.length, run: () => setCollapsed(visibleGroups) }
   ];
-  return <aside className="sidebar" style={open ? undefined : { display: 'none' }}><div className="session-manager-heading"><span>会话管理器</span><IconButton label="关闭会话管理器" onClick={onClose}><X size={12}/></IconButton></div>
+  return <SessionSidebarFrame open={open}><div className="session-manager-heading"><span>会话管理器</span><IconButton label="关闭会话管理器" onClick={onClose}><X size={12}/></IconButton></div>
     <div className="sidebar-search"><Search size={14}/><input ref={searchRef} aria-label="搜索会话" value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索会话"/><kbd>⌘ K</kbd></div>
     <nav className="session-filters" aria-label="会话筛选"><button className={filter === 'all' ? 'selected' : ''} onClick={() => setFilter('all')}><LayoutGrid size={16}/><span>全部会话</span><small>{sessions.length}</small></button><button className={filter === 'favorite' ? 'selected' : ''} onClick={() => setFilter('favorite')}><Star size={16}/><span>收藏会话</span><small>{sessions.filter(item => item.favorite).length}</small></button><button className={filter === 'recent' ? 'selected' : ''} onClick={() => setFilter('recent')}><Clock3 size={16}/><span>最近连接</span></button></nav>
     <div className="sidebar-section-heading"><span>{filter === 'favorite' ? '收藏' : filter === 'recent' ? '最近使用' : '会话分组'}</span><div><IconButton label="新建分组" onClick={() => setAction({ kind: 'create' })}><FolderPlus size={14}/></IconButton><IconButton label="导入会话" onClick={onImport}><FolderInput size={14}/></IconButton><IconButton label="新建会话" onClick={() => onNewSession()}><Plus size={16}/></IconButton></div></div>
@@ -108,5 +109,5 @@ export function SessionSidebar({ open, state, connections, activeSessionId, sear
       if (action.kind === 'create') { setFilter('all'); setQuery(''); setCollapsed(current => current.filter(item => item !== name)); }
       else setCollapsed(current => action.kind === 'rename' ? current.map(item => item === action.name ? name! : item) : current.filter(item => item !== action.name));
     }}/>}
-  </aside>;
+  </SessionSidebarFrame>;
 }
