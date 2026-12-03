@@ -17,65 +17,111 @@ interface Hooks {
   resolveSavedKey?(id: string): Promise<{ privateKey: string; passphrase?: string }>;
   onRemoteSystem?(session: Session, system: RemoteSystem): void;
 }
-interface ActiveConnection {
-  info: ConnectionInfo;
+/** Shared SSH transport so duplicated SSH channels multiplex over one authenticated connection. */
+interface Transport {
   client: SSHClient;
   jump?: SSHClient;
-  shell?: ClientChannel;
-  sftp?: Promise<SFTPWrapper>;
   servers: Set<net.Server>;
   sockets: Set<net.Socket | ClientChannel>;
-  log: string;
-  ended: boolean;
   secrets: Set<string>;
   endpoint?: string;
+  systemProbes: Set<AbortController>;
+  refs: Set<string>;
+  closed: boolean;
+}
+interface ActiveConnection {
+  info: ConnectionInfo;
+  transport: Transport;
+  shell?: ClientChannel;
+  sftp?: Promise<SFTPWrapper>;
+  log: string;
+  ended: boolean;
   geometry: { cols: number; rows: number };
   appliedGeometry?: { cols: number; rows: number };
   fail?: (error: Error) => void;
-  systemProbes: Set<AbortController>;
 }
 const MAX_LOG = 2 * 1024 * 1024;
 
-/** Owns transports independently of shell channels, so exiting a shell preserves SFTP. */
+/** Owns transports independently of shell channels, so exiting a shell preserves SFTP and sibling channels. */
 export class SSHService {
   private readonly connections = new Map<string, ActiveConnection>();
   private readonly systemEpochs = new Map<string, symbol>();
   constructor(private readonly hooks: Hooks) {}
 
   async connect(session: Session, credentials: Credentials = {}, jumpCredentialsOverride?: Credentials): Promise<ConnectionInfo> {
+    const id = randomUUID();
+    const transport: Transport = {
+      client: new Client(), servers: new Set(), sockets: new Set(), secrets: new Set(), systemProbes: new Set(), refs: new Set([id]), closed: false,
+    };
     const entry: ActiveConnection = {
-      info: { id: randomUUID(), sessionId: session.id, name: session.name, host: session.host, username: session.username, status: 'connecting', startedAt: Date.now() },
-      client: new Client(), servers: new Set(), sockets: new Set(), log: '', ended: false, secrets: new Set(), systemProbes: new Set(), geometry: { cols: 100, rows: 30 },
+      info: { id, sessionId: session.id, name: session.name, host: session.host, username: session.username, status: 'connecting', startedAt: Date.now() },
+      transport, log: '', ended: false, geometry: { cols: 100, rows: 30 },
     };
     // Attach an error handler immediately, including during asynchronous key loading.
-    entry.client.on('error', () => {});
-    this.connections.set(entry.info.id, entry);
+    transport.client.on('error', () => {});
+    this.connections.set(id, entry);
     this.emit(entry);
-    for (const value of [credentials.password, credentials.passphrase]) if (value) entry.secrets.add(value);
+    for (const value of [credentials.password, credentials.passphrase]) if (value) transport.secrets.add(value);
     try {
       const jump = this.validate(session);
       if (jump) {
         const jumpCredentials = jumpCredentialsOverride ?? (jump.auth === 'key' && jump.savedKeyId ? {} : this.hooks.getCredentials(jump.id)) ?? {};
-        for (const value of [jumpCredentials.password, jumpCredentials.passphrase]) if (value) entry.secrets.add(value);
-        entry.jump = new Client(); entry.jump.on('error', () => {});
-        await this.openTransport(entry, entry.jump, jump, jumpCredentials);
-        const socket = await new Promise<ClientChannel>((resolve, reject) => entry.jump!.forwardOut('127.0.0.1', 0, session.host, session.port, (error, stream) => error ? reject(error) : resolve(stream)));
-        this.track(entry, socket);
-        await this.openTransport(entry, entry.client, session, credentials, socket);
-      } else await this.openTransport(entry, entry.client, session, credentials);
+        for (const value of [jumpCredentials.password, jumpCredentials.passphrase]) if (value) transport.secrets.add(value);
+        transport.jump = new Client(); transport.jump.on('error', () => {});
+        await this.openTransport(entry, transport.jump, jump, jumpCredentials);
+        const socket = await new Promise<ClientChannel>((resolve, reject) => transport.jump!.forwardOut('127.0.0.1', 0, session.host, session.port, (error, stream) => error ? reject(error) : resolve(stream)));
+        this.track(transport, socket);
+        await this.openTransport(entry, transport.client, session, credentials, socket);
+      } else await this.openTransport(entry, transport.client, session, credentials);
       this.assertOpen(entry);
       await this.openShell(entry);
       await this.openTunnels(entry, session.tunnels);
       this.assertOpen(entry);
       this.status(entry, 'ready');
-      this.detectRemoteSystem(entry, entry.client, session);
-      if (jump && entry.jump) this.detectRemoteSystem(entry, entry.jump, jump);
+      this.detectRemoteSystem(transport, transport.client, session);
+      if (jump && transport.jump) this.detectRemoteSystem(transport, transport.jump, jump);
       return { ...entry.info };
     } catch (error) {
-      const message = this.safeError(entry, error);
-      if (entry.info.status !== 'disconnected') this.status(entry, 'failed', message);
-      this.cleanup(entry);
+      const message = this.safeError(transport, error);
+      if (!entry.ended && entry.info.status !== 'disconnected') this.status(entry, 'failed', message);
+      this.cleanupConnection(entry);
       throw new Error(message);
+    }
+  }
+
+  /** Opens a new shell channel over an existing authenticated SSH transport without re-authenticating. */
+  async duplicateChannel(sourceId: string): Promise<ConnectionInfo> {
+    const source = this.connections.get(sourceId);
+    if (!source || source.ended || source.info.status !== 'ready' || source.transport.closed) throw new Error('当前 SSH 连接未就绪，无法复制 SSH 渠道');
+    const session = this.hooks.resolveSession(source.info.sessionId);
+    const id = randomUUID();
+    const entry: ActiveConnection = {
+      info: { id, sessionId: source.info.sessionId, name: session?.name || source.info.name, host: source.info.host, username: source.info.username, status: 'connecting', startedAt: Date.now() },
+      transport: source.transport, log: '', ended: false, geometry: { ...source.geometry },
+    };
+    source.transport.refs.add(id);
+    this.connections.set(id, entry);
+    this.emit(entry);
+    try {
+      this.assertOpen(entry);
+      await this.openShell(entry);
+      this.assertOpen(entry);
+      this.status(entry, 'ready');
+      return { ...entry.info };
+    } catch (error) {
+      const message = this.safeError(entry.transport, error);
+      if (!entry.ended && entry.info.status !== 'disconnected') this.status(entry, 'failed', message);
+      this.cleanupConnection(entry);
+      throw new Error(message);
+    }
+  }
+
+  syncSessionName(sessionId: string, name: string): void {
+    for (const entry of this.connections.values()) {
+      if (entry.info.sessionId === sessionId && entry.info.name !== name) {
+        entry.info = { ...entry.info, name };
+        this.emit(entry);
+      }
     }
   }
 
@@ -84,7 +130,7 @@ export class SSHService {
     if (!entry || entry.ended) return;
     this.status(entry, 'closing');
     entry.fail?.(new Error('Connection closed'));
-    this.cleanup(entry);
+    this.cleanupConnection(entry);
     this.status(entry, 'disconnected');
   }
   write(id: string, data: string | Buffer): void {
@@ -107,15 +153,15 @@ export class SSHService {
   }
   async getSFTP(id: string): Promise<SFTPWrapper> {
     const entry = this.connections.get(id);
-    if (!entry || entry.ended || entry.info.status !== 'ready') throw new Error('SSH not connected');
+    if (!entry || entry.ended || entry.transport.closed || entry.info.status !== 'ready') throw new Error('SSH not connected');
     if (!entry.sftp) {
       const pending = new Promise<SFTPWrapper>((resolve, reject) => {
         const closed = () => reject(new Error('SSH disconnected while opening SFTP'));
-        entry.client.once('close', closed);
-        entry.client.sftp((error, sftp) => {
-          entry.client.removeListener('close', closed);
+        entry.transport.client.once('close', closed);
+        entry.transport.client.sftp((error, sftp) => {
+          entry.transport.client.removeListener('close', closed);
           if (error) { reject(new Error('Unable to open SFTP channel')); return; }
-          if (entry.ended) { sftp.end(); reject(new Error('SSH not connected')); return; }
+          if (entry.ended || entry.transport.closed) { sftp.end(); reject(new Error('SSH not connected')); return; }
           sftp.on('error', () => {});
           sftp.once('close', () => { entry.sftp = undefined; });
           resolve(sftp);
@@ -130,8 +176,8 @@ export class SSHService {
   /** Host-key identity remains stable across tabs, DNS aliases and reconnects. */
   endpointIdentity(id: string): string {
     const entry = this.connections.get(id);
-    if (!entry?.endpoint) throw new Error('SSH server identity is unavailable');
-    return entry.endpoint;
+    if (!entry?.transport.endpoint) throw new Error('SSH server identity is unavailable');
+    return entry.transport.endpoint;
   }
   getLog(id: string): string { return this.connections.get(id)?.log ?? ''; }
   dispose(): void { for (const id of this.connections.keys()) this.disconnect(id); }
@@ -157,6 +203,7 @@ export class SSHService {
 
   private async openTransport(entry: ActiveConnection, client: SSHClient, session: Session, credentials: Credentials, sock?: ClientChannel): Promise<void> {
     this.assertOpen(entry);
+    const transport = entry.transport;
     const config: ConnectConfig = {
       host: session.host, port: session.port, username: session.username, sock,
       readyTimeout: 30000, keepaliveInterval: session.keepalive * 1000, keepaliveCountMax: 3,
@@ -164,9 +211,9 @@ export class SSHService {
       hostVerifier: (key: Buffer, verify: (accepted: boolean) => void) => {
         const fingerprint = `SHA256:${createHash('sha256').update(key).digest('base64').replace(/=+$/, '')}`;
         void this.hooks.confirmHost({ host: session.host, port: session.port, fingerprint }).then(accepted => {
-          if (accepted && client === entry.client) entry.endpoint = fingerprint;
-          if (accepted && !entry.ended) this.status(entry, 'authenticating');
-          verify(accepted && !entry.ended);
+          if (accepted && client === transport.client) transport.endpoint = fingerprint;
+          if (accepted && !entry.ended && !transport.closed) this.status(entry, 'authenticating');
+          verify(accepted && !entry.ended && !transport.closed);
         }).catch(() => verify(false));
       },
     };
@@ -182,8 +229,8 @@ export class SSHService {
         this.assertOpen(entry);
         config.privateKey = saved.privateKey;
         config.passphrase = credentials.passphrase ?? saved.passphrase;
-        entry.secrets.add(saved.privateKey);
-        if (config.passphrase) entry.secrets.add(config.passphrase);
+        transport.secrets.add(saved.privateKey);
+        if (config.passphrase) transport.secrets.add(config.passphrase);
       } else {
         if (!session.privateKeyPath) throw new Error('Select a private key file');
         try { config.privateKey = await readFile(session.privateKeyPath); } catch { throw new Error('Unable to read private key file'); }
@@ -201,34 +248,43 @@ export class SSHService {
     this.assertOpen(entry);
     client.on('keyboard-interactive', (name, instructions, _lang, prompts, finish) => {
       void this.hooks.promptAuth({ name, instructions, prompts: prompts.map(prompt => ({ prompt: prompt.prompt, echo: prompt.echo ?? false })) }).then(answers => {
-        if (!answers || answers.length !== prompts.length || entry.ended) { finish([]); this.transportFailed(entry, new Error('Authentication cancelled')); return; }
-        for (const answer of answers) if (answer) entry.secrets.add(answer);
+        if (!answers || answers.length !== prompts.length || entry.ended || transport.closed) { finish([]); this.failTransport(transport, new Error('Authentication cancelled')); return; }
+        for (const answer of answers) if (answer) transport.secrets.add(answer);
         finish(answers);
-      }).catch(() => { finish([]); this.transportFailed(entry, new Error('Authentication cancelled')); });
+      }).catch(() => { finish([]); this.failTransport(transport, new Error('Authentication cancelled')); });
     });
     await new Promise<void>((resolve, reject) => {
       let authenticated = false;
-      const fail = (error: Error) => { if (!authenticated) reject(error); else this.transportFailed(entry, error); };
+      const fail = (error: Error) => { if (!authenticated) reject(error); else this.failTransport(transport, error); };
       entry.fail = reject;
       client.on('error', fail);
       client.on('close', () => {
         if (!authenticated) reject(new Error('SSH connection closed before authentication'));
-        else if (!entry.ended) this.transportFailed(entry, new Error('SSH connection closed'));
+        else if (!transport.closed) this.failTransport(transport, new Error('SSH connection closed'));
       });
-      client.once('ready', () => { authenticated = true; resolve(); });
+      client.once('ready', () => { authenticated = true; if (entry.fail === reject) entry.fail = undefined; resolve(); });
       try { client.connect(config); } catch (error) { reject(error); }
     });
   }
 
   private openShell(entry: ActiveConnection): Promise<void> {
     return new Promise((resolve, reject) => {
-      const closed = () => reject(new Error('SSH closed while opening terminal'));
-      entry.client.once('close', closed);
+      let settled = false;
+      const done = (error?: Error) => {
+        if (settled) return;
+        settled = true;
+        entry.transport.client.removeListener('close', closed);
+        if (entry.fail === fail) entry.fail = undefined;
+        if (error) reject(error); else resolve();
+      };
+      const closed = () => done(new Error('SSH closed while opening terminal'));
+      const fail = (error: Error) => done(error);
+      entry.fail = fail;
+      entry.transport.client.once('close', closed);
       const requested = { ...entry.geometry };
-      entry.client.shell({ term: 'xterm-256color', ...requested }, (error, shell) => {
-        entry.client.removeListener('close', closed);
-        if (error) { reject(new Error('Unable to open SSH terminal')); return; }
-        if (entry.ended) { shell.destroy(); reject(new Error('Connection closed')); return; }
+      entry.transport.client.shell({ term: 'xterm-256color', ...requested }, (error, shell) => {
+        if (error) { done(new Error('Unable to open SSH terminal')); return; }
+        if (settled || entry.ended || entry.transport.closed) { shell.destroy(); done(new Error('Connection closed')); return; }
         entry.shell = shell;
         entry.appliedGeometry = requested;
         this.resize(entry.info.id, entry.geometry.cols, entry.geometry.rows);
@@ -244,23 +300,24 @@ export class SSHService {
         shell.stderr.on('error', () => {});
         shell.on('error', () => { output('\r\n[Terminal channel closed]\r\n'); });
         shell.once('close', () => { output(decoder.end()); output(stderrDecoder.end()); if (entry.shell === shell) entry.shell = undefined; });
-        resolve();
+        done();
       });
     });
   }
 
   private async openTunnels(entry: ActiveConnection, rules: TunnelRule[]): Promise<void> {
+    const transport = entry.transport;
     const remoteRules = new Map<number, TunnelRule>();
-    entry.client.on('tcp connection', (info, accept, reject) => {
+    transport.client.on('tcp connection', (info, accept, reject) => {
       const rule = remoteRules.get(info.destPort);
-      if (!rule || info.destIP !== '127.0.0.1' || entry.ended) { reject(); return; }
+      if (!rule || info.destIP !== '127.0.0.1' || transport.closed) { reject(); return; }
       const socket = net.connect(rule.targetPort, rule.targetHost);
-      entry.sockets.add(socket);
-      socket.on('close', () => entry.sockets.delete(socket));
+      transport.sockets.add(socket);
+      socket.on('close', () => transport.sockets.delete(socket));
       let channel: ClientChannel | undefined;
       socket.once('connect', () => {
-        if (entry.ended) { socket.destroy(); reject(); return; }
-        channel = accept(); this.track(entry, channel);
+        if (transport.closed) { socket.destroy(); reject(); return; }
+        channel = accept(); this.track(transport, channel);
         this.pipe(socket, channel);
       });
       socket.on('error', () => { if (channel) channel.destroy(); else reject(); });
@@ -268,24 +325,24 @@ export class SSHService {
     for (const rule of rules) {
       this.assertOpen(entry);
       if (rule.kind === 'remote') {
-        await new Promise<void>((resolve, reject) => entry.client.forwardIn('127.0.0.1', rule.bindPort, (error, port) => {
+        await new Promise<void>((resolve, reject) => transport.client.forwardIn('127.0.0.1', rule.bindPort, (error, port) => {
           if (error) reject(new Error('Remote tunnel could not bind loopback port'));
           else { remoteRules.set(port, rule); resolve(); }
         }));
       } else {
         const server = net.createServer(socket => {
-          entry.sockets.add(socket); socket.on('error', () => {}); socket.on('close', () => entry.sockets.delete(socket));
-          entry.client.forwardOut('127.0.0.1', socket.localPort ?? 0, rule.targetHost, rule.targetPort, (error, stream) => {
-            if (error || entry.ended) { stream?.destroy(); socket.destroy(); return; }
-            this.track(entry, stream); this.pipe(socket, stream);
+          transport.sockets.add(socket); socket.on('error', () => {}); socket.on('close', () => transport.sockets.delete(socket));
+          transport.client.forwardOut('127.0.0.1', socket.localPort ?? 0, rule.targetHost, rule.targetPort, (error, stream) => {
+            if (error || transport.closed) { stream?.destroy(); socket.destroy(); return; }
+            this.track(transport, stream); this.pipe(socket, stream);
           });
         });
-        entry.servers.add(server);
+        transport.servers.add(server);
         await new Promise<void>((resolve, reject) => {
           server.once('error', reject);
           server.listen(rule.bindPort, '127.0.0.1', () => { server.removeListener('error', reject); resolve(); });
         });
-        server.on('error', () => this.transportFailed(entry, new Error('Local tunnel failed')));
+        server.on('error', () => this.failTransport(transport, new Error('Local tunnel failed')));
       }
     }
   }
@@ -294,42 +351,62 @@ export class SSHService {
     socket.on('close', () => channel.destroy()); channel.on('close', () => socket.destroy());
     socket.pipe(channel).pipe(socket);
   }
-  private detectRemoteSystem(entry: ActiveConnection, client: SSHClient, session: Session): void {
-    if (entry.ended || !this.hooks.onRemoteSystem) return;
+  private detectRemoteSystem(transport: Transport, client: SSHClient, session: Session): void {
+    if (transport.closed || !this.hooks.onRemoteSystem) return;
     const token = Symbol(), controller = new AbortController(), snapshot = { ...session };
-    this.systemEpochs.set(session.id, token); entry.systemProbes.add(controller);
+    this.systemEpochs.set(session.id, token); transport.systemProbes.add(controller);
     void probeRemoteSystem(client, controller.signal).then(system => {
-      if (system && !entry.ended && this.systemEpochs.get(session.id) === token) this.hooks.onRemoteSystem?.(snapshot, system);
+      if (system && !transport.closed && this.systemEpochs.get(session.id) === token) this.hooks.onRemoteSystem?.(snapshot, system);
     }).catch(() => { /* Detection and cache failures must not affect the SSH transport. */ }).finally(() => {
-      entry.systemProbes.delete(controller);
+      transport.systemProbes.delete(controller);
       if (this.systemEpochs.get(session.id) === token) this.systemEpochs.delete(session.id);
     });
   }
-  private track(entry: ActiveConnection, channel: ClientChannel): void {
-    entry.sockets.add(channel); channel.on('error', () => {}); channel.on('close', () => entry.sockets.delete(channel));
+  private track(transport: Transport, channel: ClientChannel): void {
+    transport.sockets.add(channel); channel.on('error', () => {}); channel.on('close', () => transport.sockets.delete(channel));
   }
-  private transportFailed(entry: ActiveConnection, error: Error): void {
-    if (entry.ended) return;
-    this.status(entry, 'failed', this.safeError(entry, error));
-    entry.fail?.(error);
-    this.cleanup(entry);
+  private failTransport(transport: Transport, error: Error): void {
+    if (transport.closed) return;
+    const message = this.safeError(transport, error);
+    const ids = [...transport.refs];
+    for (const id of ids) {
+      const entry = this.connections.get(id);
+      if (!entry || entry.ended) continue;
+      entry.ended = true;
+      entry.shell?.destroy();
+      const pendingSftp = entry.sftp; entry.sftp = undefined;
+      void pendingSftp?.then(sftp => sftp.end()).catch(() => {});
+      this.status(entry, 'failed', message);
+      entry.fail?.(error);
+    }
+    transport.refs.clear();
+    this.closeTransport(transport);
   }
-  private cleanup(entry: ActiveConnection): void {
+  private cleanupConnection(entry: ActiveConnection): void {
     if (entry.ended) return;
     entry.ended = true;
-    for (const controller of entry.systemProbes) controller.abort();
-    entry.systemProbes.clear();
-    for (const server of entry.servers) server.close();
-    for (const socket of entry.sockets) socket.destroy();
-    entry.shell?.destroy(); entry.client.end(); entry.jump?.end();
-    // destroy also stops handshakes that have not reached a connected state.
-    entry.client.destroy(); entry.jump?.destroy();
-    entry.secrets.clear();
+    entry.shell?.destroy();
+    const pendingSftp = entry.sftp; entry.sftp = undefined;
+    void pendingSftp?.then(sftp => sftp.end()).catch(() => {});
+    entry.transport.refs.delete(entry.info.id);
+    if (entry.transport.refs.size === 0) this.closeTransport(entry.transport);
   }
-  private assertOpen(entry: ActiveConnection): void { if (entry.ended) throw new Error('Connection closed'); }
-  private safeError(entry: ActiveConnection, error: unknown): string {
+  private closeTransport(transport: Transport): void {
+    if (transport.closed) return;
+    transport.closed = true;
+    for (const controller of transport.systemProbes) controller.abort();
+    transport.systemProbes.clear();
+    for (const server of transport.servers) server.close();
+    for (const socket of transport.sockets) socket.destroy();
+    transport.client.end(); transport.jump?.end();
+    // destroy also stops handshakes that have not reached a connected state.
+    transport.client.destroy(); transport.jump?.destroy();
+    transport.secrets.clear();
+  }
+  private assertOpen(entry: ActiveConnection): void { if (entry.ended || entry.transport.closed) throw new Error('Connection closed'); }
+  private safeError(transport: Transport, error: unknown): string {
     let message = error instanceof Error ? error.message : 'SSH operation failed';
-    for (const secret of entry.secrets) message = message.split(secret).join('[redacted]');
+    for (const secret of transport.secrets) message = message.split(secret).join('[redacted]');
     return message.slice(0, 500);
   }
   private status(entry: ActiveConnection, status: ConnectionInfo['status'], error?: string): void {

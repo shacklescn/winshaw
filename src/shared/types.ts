@@ -25,7 +25,7 @@ export interface AppState { version: 1; sessions: Session[]; groups: string[]; s
 export type ConnectionStatus = 'connecting' | 'authenticating' | 'ready' | 'disconnected' | 'failed' | 'closing';
 export interface ConnectionInfo {
   id: string; sessionId: string; name: string; host: string; username: string;
-  status: ConnectionStatus; error?: string; startedAt: number;
+  status: ConnectionStatus; error?: string; startedAt: number; kind?: 'ssh' | 'local';
 }
 export interface HostKeyRequest { host: string; port: number; fingerprint: string; previous?: string }
 export interface AuthPrompt { name: string; instructions: string; prompts: { prompt: string; echo: boolean }[] }
@@ -54,7 +54,7 @@ export type AppEvent =
   | { type: 'transfer'; task: TransferTask }
   | { type: 'transfer-removed'; id: string }
   | { type: 'state'; state: AppState }
-  | { type: 'menu'; action: 'new-session' | 'files' | 'terminal' | 'search' | 'close-tab' | 'terminal-preferences' };
+  | { type: 'menu'; action: 'new-session' | 'local-shell' | 'files' | 'terminal' | 'search' | 'close-tab' | 'terminal-preferences' };
 export interface ImportResult { sessions: Session[]; warnings: string[] }
 export interface ExportSessionSelection {
   sessionIds: string[];
@@ -86,6 +86,8 @@ export interface WinshawAPI {
   exportSessions(selection?: ExportSessionSelection): Promise<boolean>;
   connect(sessionId: string, credentials?: Credentials): Promise<ConnectionInfo>;
   disconnect(connectionId: string): Promise<void>;
+  duplicateSSHChannel(connectionId: string): Promise<ConnectionInfo>;
+  openLocalShell(): Promise<ConnectionInfo>;
   terminalWrite(connectionId: string, data: string): void;
   terminalWriteBinary(connectionId: string, data: string): void;
   terminalResize(connectionId: string, cols: number, rows: number): void;

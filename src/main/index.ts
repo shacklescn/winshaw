@@ -6,6 +6,7 @@ import {pathToFileURL} from 'node:url';
 import ssh2 from 'ssh2';
 import {Store} from './store';
 import {SSHService} from './ssh';
+import {LocalShellService} from './local-shell';
 import {FileService} from './files';
 import {TransferService} from './transfers';
 import {promptAuthentication} from './auth-dialog';
@@ -21,7 +22,7 @@ if(process.env.WINSHAW_DATA_DIR)app.setPath('userData',process.env.WINSHAW_DATA_
 protocol.registerSchemesAsPrivileged([{scheme:'winshaw',privileges:{standard:true,secure:true,supportFetchAPI:true}}]);
 const development=process.env.WINSHAW_DEV==='1';
 let window:BrowserWindow|null=null;
-let store:Store,ssh:SSHService,files:FileService,transfers:TransferService;
+let store:Store,ssh:SSHService,local:LocalShellService,files:FileService,transfers:TransferService;
 let aiStore:AIStore,ai:AIService,aiConfigError:string|undefined;
 let keyStore:SSHKeyStore,keyStoreError:string|undefined;
 let exitRequested=false,closeApproved=false,closePromptOpen=false;
@@ -68,6 +69,7 @@ function initializeServices(){
     confirmHost:request=>confirmHostKey(store,request,options=>dialog.showMessageBox(window!,options)),
     promptAuth:prompt=>window?promptAuthentication(window,prompt):Promise.resolve(null)
   });
+  local=new LocalShellService(emit);
   files=new FileService(id=>ssh.getSFTP(id),id=>ssh.endpointIdentity(id));transfers=new TransferService(files,emit);
 }
 function validSender(event:Electron.IpcMainInvokeEvent|Electron.IpcMainEvent){return !!window&&event.sender===window.webContents&&event.senderFrame===window.webContents.mainFrame&&isTrustedRenderer(event.senderFrame.url,development);}
@@ -84,8 +86,8 @@ function setupIPC(){
   handle('saveAIConfig',async config=>{assertAIConfig();const saved=await aiStore.save(config);ai.dispose();ai=new AIService(aiStore);return saved;});
   handle('askAI',request=>{assertAIConfig();return ai.ask(request);});
   handle('cancelAI',id=>{if(typeof id==='string')ai.cancel(id);});
-  handle('bootstrap',()=>({state:store.read(),home:homedir(),platform:process.platform,version:app.getVersion(),connections:ssh.list(),transfers:transfers.list()}));
-  handle('saveSession',async(session:Session,credentials:unknown)=>{const c=validateCredentials(credentials);if(session?.auth==='key'&&session.savedKeyId)savedKey(session.savedKeyId);const saved=store.saveSession(session);if(c&&!saved.savedKeyId)await store.setCredentials(saved.id,c);changed();return store.findSession(saved.id);});
+  handle('bootstrap',()=>({state:store.read(),home:homedir(),platform:process.platform,version:app.getVersion(),connections:[...ssh.list(),...local.list()],transfers:transfers.list()}));
+  handle('saveSession',async(session:Session,credentials:unknown)=>{const c=validateCredentials(credentials);if(session?.auth==='key'&&session.savedKeyId)savedKey(session.savedKeyId);const saved=store.saveSession(session);if(c&&!saved.savedKeyId)await store.setCredentials(saved.id,c);ssh.syncSessionName(saved.id,saved.name);changed();return store.findSession(saved.id);});
   handle('deleteSession',(id:string)=>{store.deleteSession(id);changed();});
   handle('createGroup',(name:string)=>{store.createGroup(name);return changed();});
   handle('renameGroup',(name:string,nextName:string)=>{store.renameGroup(name,nextName);return changed();});
@@ -128,11 +130,13 @@ function setupIPC(){
       store.markConnected(s.id);if(c.remember!==undefined&&!s.savedKeyId)await store.setCredentials(id,c);changed();return connection;
     }finally{jumpCredentials=undefined;}
   });
-  handle('disconnect',(id:string)=>ssh.disconnect(id));
-  ipcMain.on('winshaw:terminalWrite',(event,id,data)=>{if(validSender(event)&&typeof id==='string'&&typeof data==='string'&&data.length<=1024*1024)ssh.write(id,data);});
-  ipcMain.on('winshaw:terminalWriteBinary',(event,id,data)=>{if(validSender(event)&&typeof id==='string')ssh.writeBinary(id,data);});
-  ipcMain.on('winshaw:terminalResize',(event,id,cols,rows)=>{if(validSender(event)&&typeof id==='string')ssh.resize(id,cols,rows);});
-  handle('exportLog',async(id:string)=>{const r=await dialog.showSaveDialog(window!,{title:'导出终端日志（包含终端输出，请留意敏感内容）',defaultPath:`winshaw-${Date.now()}.log`});if(r.canceled||!r.filePath)return false;await writeFile(r.filePath,ssh.getLog(id),{mode:0o600});return true;});
+  handle('disconnect',(id:string)=>local.has(id)?local.disconnect(id):ssh.disconnect(id));
+  handle('duplicateSSHChannel',async(id:string)=>{if(typeof id!=='string')throw new Error('无效的连接标识');const connection=await ssh.duplicateChannel(id);const identity=connectionIdentities.get(id);if(identity)connectionIdentities.set(connection.id,identity);return connection;});
+  handle('openLocalShell',()=>local.open());
+  ipcMain.on('winshaw:terminalWrite',(event,id,data)=>{if(validSender(event)&&typeof id==='string'&&typeof data==='string'&&data.length<=1024*1024){if(local.has(id))local.write(id,data);else ssh.write(id,data);}});
+  ipcMain.on('winshaw:terminalWriteBinary',(event,id,data)=>{if(validSender(event)&&typeof id==='string'){if(local.has(id))local.writeBinary(id,data);else ssh.writeBinary(id,data);}});
+  ipcMain.on('winshaw:terminalResize',(event,id,cols,rows)=>{if(validSender(event)&&typeof id==='string'){if(local.has(id))local.resize(id,cols,rows);else ssh.resize(id,cols,rows);}});
+  handle('exportLog',async(id:string)=>{const r=await dialog.showSaveDialog(window!,{title:'导出终端日志（包含终端输出，请留意敏感内容）',defaultPath:`winshaw-${Date.now()}.log`});if(r.canceled||!r.filePath)return false;await writeFile(r.filePath,local.has(id)?local.getLog(id):ssh.getLog(id),{mode:0o600});return true;});
   handle('listFiles',l=>files.list(l));handle('mutateFile',m=>files.mutate(m));handle('readText',l=>files.readText(l));handle('writeText',d=>files.writeText(d));
   handle('enqueueTransfer',r=>transfers.enqueue(r));handle('controlTransfer',(id,a)=>transfers.control(id,a));
   handle('pickPath',async(kind:string)=>{if(!['file','directory','upload','key'].includes(kind))throw new Error('选择器类型无效');const r=await dialog.showOpenDialog(window!,{title:kind==='key'?'选择 SSH 私钥':kind==='directory'?'选择本地目录':'选择文件或文件夹',properties:kind==='directory'?['openDirectory']:kind==='upload'?['openFile','openDirectory','multiSelections']:['openFile']});return r.canceled?[]:r.filePaths;});
@@ -152,7 +156,7 @@ function createWindow(){
     if(transfers.hasActive()&&!closeApproved){event.preventDefault();if(closePromptOpen)return;closePromptOpen=true;
       void dialog.showMessageBox(window!,{type:'warning',title:'仍有文件传输',message:'关闭窗口会停止当前队列',detail:'暂停和未完成任务在退出后不会保留。',buttons:['继续传输','停止并关闭'],defaultId:0,cancelId:0}).then(r=>{closePromptOpen=false;if(r.response===1){closeApproved=true;window?.close();}else exitRequested=false;});}
   });
-  window.on('closed',()=>{ai.dispose();transfers.dispose();ssh.dispose();window=null;if(exitRequested)app.quit();});
+  window.on('closed',()=>{ai.dispose();transfers.dispose();ssh.dispose();local.dispose();window=null;if(exitRequested)app.quit();});
   void (development?window.loadURL('http://127.0.0.1:5173/'):window.loadURL('winshaw://app/index.html'));
 }
 function setupMenu(){
@@ -162,7 +166,7 @@ function setupMenu(){
       if(window && (focusedWindow || BrowserWindow.getFocusedWindow())===window)emit({type:'menu',action:'terminal-preferences'});
     }},
     {type:'separator'},{role:'services'},{type:'separator'},{role:'hide'},{role:'hideOthers'},{role:'unhide'},{type:'separator'},{role:'quit'}]},
-    {label:'文件',submenu:[{label:'新建会话',accelerator:'CmdOrCtrl+N',click:send('new-session')},{label:'终端工作区',accelerator:'CmdOrCtrl+1',click:send('terminal')},{label:'文件工作区',accelerator:'CmdOrCtrl+2',click:send('files')},{type:'separator'},
+    {label:'文件',submenu:[{label:'新建会话',accelerator:'CmdOrCtrl+N',click:send('new-session')},{label:'新建本地终端',accelerator:'CmdOrCtrl+T',click:send('local-shell')},{label:'终端工作区',accelerator:'CmdOrCtrl+1',click:send('terminal')},{label:'文件工作区',accelerator:'CmdOrCtrl+2',click:send('files')},{type:'separator'},
       {label:'关闭当前标签',accelerator:'CmdOrCtrl+W',click:(_item,focusedWindow)=>{
         const target=focusedWindow||BrowserWindow.getFocusedWindow();
         if(target&&target!==window)target.close();

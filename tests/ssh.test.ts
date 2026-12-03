@@ -253,3 +253,50 @@ test('uses SSH_AUTH_SOCK for agent authentication', async t => {
   const ssh = service(); t.after(() => ssh.dispose());
   assert.equal((await ssh.connect(sessionFor(server, { auth: 'agent' }))).status, 'ready');
 });
+
+test('duplicateChannel multiplexes a shell without re-authenticating and survives sibling disconnect', async t => {
+  let authentications = 0;
+  const server = await startTestServer({ onAuth: () => authentications++ }); t.after(() => server.close());
+  const events: AppEvent[] = [];
+  let sessionName = 'Fixture';
+  const ssh = service(events, { resolveSession: id => id === 's1' ? sessionFor(server, { name: sessionName }) : undefined }); t.after(() => ssh.dispose());
+  const first = await ssh.connect(sessionFor(server), { password: server.password });
+  assert.equal(authentications, 1);
+  ssh.resize(first.id, 132, 42);
+  const second = await ssh.duplicateChannel(first.id);
+  assert.equal(second.status, 'ready');
+  assert.notEqual(second.id, first.id);
+  assert.equal(authentications, 1, 'duplicating SSH channel must not trigger another authentication');
+  assert.equal(ssh.endpointIdentity(second.id), ssh.endpointIdentity(first.id));
+  ssh.write(first.id, 'echo first-channel\r');
+  ssh.write(second.id, 'echo second-channel\r');
+  await until(() => ssh.getLog(first.id).includes('first-channel') && ssh.getLog(second.id).includes('second-channel'));
+  assert.equal(ssh.getLog(first.id).includes('second-channel'), false);
+  assert.equal(ssh.getLog(second.id).includes('first-channel'), false);
+  sessionName = 'Renamed';
+  ssh.syncSessionName('s1', sessionName);
+  assert.ok(ssh.list().every(item => item.name === 'Renamed'));
+  ssh.disconnect(first.id);
+  assert.equal(ssh.list().find(item => item.id === first.id)?.status, 'disconnected');
+  assert.equal(ssh.list().find(item => item.id === second.id)?.status, 'ready');
+  await assert.rejects(ssh.duplicateChannel(first.id), /未就绪/);
+  ssh.write(second.id, 'echo still-alive\r');
+  await until(() => ssh.getLog(second.id).includes('still-alive'));
+  const sftp = await ssh.getSFTP(second.id);
+  await new Promise<void>((resolve, reject) => sftp.writeFile('/channel-two.txt', 'ok', error => error ? reject(error) : resolve()));
+  assert.equal(await readFile(`${server.root}/channel-two.txt`, 'utf8'), 'ok');
+  ssh.disconnect(second.id);
+  assert.equal(ssh.list().find(item => item.id === second.id)?.status, 'disconnected');
+  await assert.rejects(ssh.getSFTP(second.id), /not connected/i);
+});
+
+test('transport drop fails all channels sharing a duplicated SSH transport', async t => {
+  const server = await startTestServer(); t.after(() => server.close());
+  const ssh = service(); t.after(() => ssh.dispose());
+  const first = await ssh.connect(sessionFor(server), { password: server.password });
+  const second = await ssh.duplicateChannel(first.id);
+  await server.close();
+  await until(() => ssh.list().every(item => item.status === 'failed'));
+  assert.equal(ssh.list().find(item => item.id === first.id)?.status, 'failed');
+  assert.equal(ssh.list().find(item => item.id === second.id)?.status, 'failed');
+});

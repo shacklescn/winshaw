@@ -28,7 +28,7 @@ export function terminalSnapshot(id: string, source: 'selection' | 'recent'): st
 }
 const terminalTheme = (_theme: Settings['theme']) => ({ background: '#283033', foreground: '#e3e5e5', cursor: '#19ed19', selectionBackground: '#397caa', black: '#1d2528', red: '#ee7775', green: '#6bdb80', yellow: '#e1d17c', blue: '#50a9ed', magenta: '#bc92d8', cyan: '#6acbd3', white: '#e3e5e5', brightBlack: '#899296', brightRed: '#ff9693', brightGreen: '#9ae8a7', brightYellow: '#f6e4a1', brightBlue: '#8ac5f3', brightMagenta: '#dab6ef', brightCyan: '#a0e5e6', brightWhite: '#ffffff' });
 
-function TerminalSurface({ connection, settings, visible, api, onInput, onSearch, focused, onFocus }: { connection: ConnectionInfo; settings: Settings; visible: boolean; api: WinshawAPI; onInput: (id: string, data: string) => void; onSearch: () => void; focused: boolean; onFocus: () => void }) {
+function TerminalSurface({ connection, settings, visible, api, onInput, onSearch, focused, onFocus, onTabContextMenu }: { connection: ConnectionInfo; settings: Settings; visible: boolean; api: WinshawAPI; onInput: (id: string, data: string) => void; onSearch: () => void; focused: boolean; onFocus: () => void; onTabContextMenu?: (connection: ConnectionInfo, x: number, y: number, trigger: HTMLElement) => void }) {
   const container = useRef<HTMLDivElement>(null);
   const lastWheelEvent = useRef<WheelEvent | null>(null);
   const [scrolledBack, setScrolledBack] = useState(false);
@@ -104,27 +104,31 @@ function TerminalSurface({ connection, settings, visible, api, onInput, onSearch
     terminal?.focus();
   };
   return <div className={`terminal-pane ${focused ? 'focused' : ''}`} style={{ display: visible ? undefined : 'none' }} onMouseDown={onFocus}>
-    <div className="terminal-pane-label">
+    <div className="terminal-pane-label" onContextMenu={event => {
+      if ((event.target as HTMLElement).closest('button') || !onTabContextMenu) return;
+      event.preventDefault();
+      onTabContextMenu(connection, event.clientX, event.clientY, event.currentTarget);
+    }}>
       <span className={`status-dot ${connection.status}`}/>
       <span>{connection.username}@{connection.host}</span>
       {scrolledBack
         ? <button type="button" className="terminal-scroll-end" onClick={scrollToBottom}><ArrowDown size={13} aria-hidden="true"/>回到底部</button>
-        : <span className="terminal-protocol">SSH2 · xterm-256color</span>}
+        : <span className="terminal-protocol">{connection.kind === 'local' ? '本地 Shell' : 'SSH2'} · xterm-256color</span>}
     </div>
     <div className="terminal-mount" ref={container}/>
     {connection.status !== 'ready' && <div className="terminal-state">
       <span className={`status-dot ${connection.status}`}/>
-      {connection.status === 'connecting' || connection.status === 'authenticating' ? '正在建立安全连接…' : connection.error || '连接已断开。可通过工具栏重新连接。'}
+      {connection.status === 'connecting' || connection.status === 'authenticating' ? '正在建立安全连接…' : connection.error || (connection.kind === 'local' ? '本地 Shell 已退出。可通过工具栏重新打开。' : '连接已断开。可通过工具栏重新连接。')}
     </div>}
   </div>;
 }
-export function TerminalWorkspace({ connections, activeId, splitId, settings, api, onInput, searchOpen, setSearchOpen, focusId, setFocusId, visible }: { connections: ConnectionInfo[]; activeId?: string; splitId?: string; settings: Settings; api: WinshawAPI; onInput: (id: string, data: string) => void; searchOpen: boolean; setSearchOpen: (open: boolean) => void; focusId?: string; setFocusId: (id: string) => void; visible: boolean }) {
+export function TerminalWorkspace({ connections, activeId, splitId, settings, api, onInput, searchOpen, setSearchOpen, focusId, setFocusId, visible, onTabContextMenu }: { connections: ConnectionInfo[]; activeId?: string; splitId?: string; settings: Settings; api: WinshawAPI; onInput: (id: string, data: string) => void; searchOpen: boolean; setSearchOpen: (open: boolean) => void; focusId?: string; setFocusId: (id: string) => void; visible: boolean; onTabContextMenu?: (connection: ConnectionInfo, x: number, y: number, trigger: HTMLElement) => void }) {
   const [query, setQuery] = useState(''); const [found, setFound] = useState(true); const [caseSensitive, setCaseSensitive] = useState(false);
   const search = (backward = false) => { const addon = registry.get(focusId || activeId || '')?.search; setFound(!query || !!(backward ? addon?.findPrevious(query, { caseSensitive }) : addon?.findNext(query, { caseSensitive }))); };
   useEffect(() => { if (!searchOpen) for (const item of registry.values()) item.search?.clearDecorations(); }, [searchOpen]);
   return <div className={`terminal-workspace ${splitId ? 'is-split' : ''}`} style={{ display: visible ? undefined : 'none' }}>
     {searchOpen && <div className="terminal-search"><Search size={15}/><input autoFocus placeholder="查找终端内容" value={query} onChange={event => { setQuery(event.target.value); setFound(true); }} onKeyDown={event => { if (event.key === 'Enter') search(event.shiftKey); if (event.key === 'Escape') setSearchOpen(false); }}/><label className="case-check"><input type="checkbox" checked={caseSensitive} onChange={event => setCaseSensitive(event.target.checked)}/>Aa</label>{!found && <small>无匹配</small>}<IconButton label="上一个" onClick={() => search(true)}><ArrowUp size={15}/></IconButton><IconButton label="下一个" onClick={() => search()}><ArrowDown size={15}/></IconButton><IconButton label="关闭搜索" onClick={() => setSearchOpen(false)}><X size={15}/></IconButton></div>}
-    {[...connections].sort((a, b) => Number(b.id === activeId) - Number(a.id === activeId)).map(connection => <TerminalSurface key={connection.id} connection={connection} settings={settings} visible={connection.id === activeId || connection.id === splitId} api={api} onInput={onInput} onSearch={() => setSearchOpen(true)} focused={(focusId || activeId) === connection.id} onFocus={() => setFocusId(connection.id)}/>)}
+    {[...connections].sort((a, b) => Number(b.id === activeId) - Number(a.id === activeId)).map(connection => <TerminalSurface key={connection.id} connection={connection} settings={settings} visible={connection.id === activeId || connection.id === splitId} api={api} onInput={onInput} onSearch={() => setSearchOpen(true)} focused={(focusId || activeId) === connection.id} onFocus={() => setFocusId(connection.id)} onTabContextMenu={onTabContextMenu}/>)}
   </div>;
 }
 export function BroadcastPanel({ commandDraft, onDraftConsumed, connections, targets, setTargets, snippets, api, onClose, onError }: { commandDraft?: { command: string; revision: number }; onDraftConsumed: (draft: { command: string; revision: number }) => void; connections: ConnectionInfo[]; targets: string[]; setTargets: (ids: string[]) => void; snippets: Snippet[]; api: WinshawAPI; onClose: () => void; onError: (text: string) => void }) {

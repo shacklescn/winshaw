@@ -1,13 +1,13 @@
 # winshaw
 
-macOS 上的 SSH 终端、SFTP 文件工作区与 AI 助手。**0.4.4** 支持拖动调整会话栏宽度，并可按分组或单个会话选择导出内容。
+macOS 上的 SSH 终端、SFTP 文件工作区与 AI 助手。**0.4.5** 支持点击标签栏 `+` 新建本机终端（默认 bash），并为终端顶部标签及会话顶栏提供对标 Xshell 的右键菜单（复制会话、复制 SSH 渠道、重新连接、断开、批量关闭标签与属性）。
 
 ## 运行
 
 - 下载：[GitHub Releases 安装包](https://github.com/shacklescn/winshaw/releases/latest)。
 - 系统：macOS 13 或以上，Apple Silicon（M 系列）。当前在本机 arm64 系统构建和验证；尚未在所有最低版本系统上实测。
-- 应用构建路径：`release/0.4.4/mac-arm64/winshaw.app`。
-- 安装镜像为 `release/winshaw-0.4.4-arm64.dmg`。打开镜像，将 winshaw 拖入「应用程序」。[0.4.4 验证记录](docs/VALIDATION-0.4.4.md)
+- 应用构建路径：`release/0.4.5/mac-arm64/winshaw.app`。
+- 安装镜像为 `release/winshaw-0.4.5-arm64.dmg`。打开镜像，将 winshaw 拖入「应用程序」。[0.4.5 验证记录](docs/VALIDATION-0.4.5.md)
 - 不需要另外安装 Node.js、Python 或 Xcode 即可运行打包应用。
 - 当前安装包使用本机临时签名，尚无 Apple 公证。确认来自本仓库 Releases 后，如首次打开提示“Apple 无法验证”，可到「系统设置 → 隐私与安全性」对 winshaw 选择「仍要打开」。[Apple 官方说明](https://support.apple.com/zh-cn/102445)
 
@@ -26,7 +26,19 @@ macOS 上的 SSH 终端、SFTP 文件工作区与 AI 助手。**0.4.4** 支持�
 - 文件夹创建、改名、删除确认、权限修改、2 MiB 以内 UTF-8 远程文本编辑与保存冲突检查。
 - AI 命令建议、报错解释和日志分析；主动附加可编辑终端片段，复制回答或放入命令草稿，再选择目标发送。
 
-完整实现与验证范围见 [功能清单](docs/FEATURES.md)，终端滚轮与设置见 [0.4.2 验证记录](docs/VALIDATION-0.4.2.md)，终端尺寸与会话导航见 [0.4.1 验证记录](docs/VALIDATION-0.4.1.md)，工作区控制、双栏拖放和系统图标见 [0.4.0 验证记录](docs/VALIDATION-0.4.0.md)，指纹变更确认见 [0.3.1 验证记录](docs/VALIDATION-0.3.1.md)，SSH Key 库见 [0.3.0 验证记录](docs/VALIDATION-0.3.0.md)，分组交互见 [0.2.1 验证记录](docs/VALIDATION-0.2.1.md)，UI、AI 与包内验证见 [0.2.0 验证记录](docs/VALIDATION-0.2.0.md)，字号快捷键见 [0.1.4 验证记录](docs/VALIDATION-0.1.4.md)，Mac 关闭操作与私钥路径见 [0.1.3 验证记录](docs/VALIDATION-0.1.3.md)，目录颜色见 [0.1.2 验证记录](docs/VALIDATION-0.1.2.md)。
+完整实现与验证范围见 [功能清单](docs/FEATURES.md)，本地终端与标签右键菜单见 [0.4.5 验证记录](docs/VALIDATION-0.4.5.md)，会话栏与导出见 [0.4.4 验证记录](docs/VALIDATION-0.4.4.md)，终端滚轮与设置见 [0.4.2 验证记录](docs/VALIDATION-0.4.2.md)，终端尺寸与会话导航见 [0.4.1 验证记录](docs/VALIDATION-0.4.1.md)，工作区控制、双栏拖放和系统图标见 [0.4.0 验证记录](docs/VALIDATION-0.4.0.md)，指纹变更确认见 [0.3.1 验证记录](docs/VALIDATION-0.3.1.md)，SSH Key 库见 [0.3.0 验证记录](docs/VALIDATION-0.3.0.md)，分组交互见 [0.2.1 验证记录](docs/VALIDATION-0.2.1.md)，UI、AI 与包内验证见 [0.2.0 验证记录](docs/VALIDATION-0.2.0.md)，字号快捷键见 [0.1.4 验证记录](docs/VALIDATION-0.1.4.md)，Mac 关闭操作与私钥路径见 [0.1.3 验证记录](docs/VALIDATION-0.1.3.md)，目录颜色见 [0.1.2 验证记录](docs/VALIDATION-0.1.2.md)。
+
+### 0.4.5 本地终端与终端标签右键菜单
+
+点击终端标签栏右侧的 **+**（或使用菜单及 `⌘T`）直接打开本机登录 Shell 标签（默认 `/bin/bash`，兼容终端窗口尺寸自适应与关闭回收），不再跳转到新建 SSH 表单。
+
+在终端顶部的会话标签或终端顶栏（`user@host` 一栏）点击鼠标右键（或聚焦标签按 `Shift+F10`），可打开对标 Xshell 的快捷菜单：
+
+- **复制会话**：以当前会话配置新建独立连接标签（本地终端则新建一个本地 Shell 标签）。
+- **复制 SSH 渠道**：复用已建立的底层 SSH 连接直接新开终端标签，免去重复输入密码或交互认证；关闭原标签时其他复用渠道与 SFTP 保持在线。
+- **重新连接 / 断开连接**：针对当前右键选中的标签执行断开或原地重连。
+- **关闭标签 / 关闭其他标签 / 关闭右侧标签**：批量关闭仍保留活动文件传输保护。
+- **属性**：SSH 标签打开对应会话的编辑弹窗（改名后会同步更新已打开标签名称），本地终端标签打开「终端设置」。
 
 ### 0.4.4 会话栏与选择导出
 
