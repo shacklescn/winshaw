@@ -11,10 +11,10 @@
 - 加密保存会话凭据、SSH Key 库与 AI 助手配置（AES-256-GCM 落盘到持久化卷 `/data`）
 - 会话分组管理、选择性导出 JSON、导入 JSON / OpenSSH 配置、导出终端日志与 SSH 私钥（浏览器自动下载）
 
-## 快速启动（Docker Compose）
+## 快速启动（Docker Compose，默认 x86_64 / `linux/amd64`）
 
 ```bash
-# 1. 启动（建议设置访问密码）
+# 1. 构建并启动 linux/amd64 镜像（建议设置访问密码）
 WINSHAW_PASSWORD='your-strong-password' docker compose up -d --build
 
 # 2. 浏览器访问
@@ -23,16 +23,29 @@ open http://127.0.0.1:3000
 
 如果不设置 `WINSHAW_PASSWORD`，服务会在无登录页模式下直接进入工作区（适合仅绑定本机回环或已由前置网关鉴权的场景）。
 
-## 使用 `docker build` / `docker run`
+## 构建 x86_64（`linux/amd64`）镜像并导出部署包
+
+`Dockerfile` 的构建与依赖阶段使用 `--platform=$BUILDPLATFORM`，在 Apple Silicon Mac 上交叉构建 `linux/amd64` 镜像时速度依然很快，最终产出的运行时镜像架构为 `linux/amd64`：
 
 ```bash
-docker build -t winshaw-web .
+# 构建并加载到本地 Docker（linux/amd64）
+docker buildx build --platform linux/amd64 \
+  -t winshaw-web:0.4.5-amd64 \
+  -t winshaw-web:latest \
+  --load .
 
+# 核对镜像架构（应输出 linux/amd64）
+docker image inspect winshaw-web:0.4.5-amd64 --format '{{.Os}}/{{.Architecture}}'
+
+# 如需拷贝到离线 / x86 Linux 服务器导入运行：
+docker save winshaw-web:0.4.5-amd64 | gzip -c > release/winshaw-web-0.4.5-linux-amd64.tar.gz
+# 在目标 x86 服务器上加载并启动：
+# gunzip -c winshaw-web-0.4.5-linux-amd64.tar.gz | docker load
 docker run -d --name winshaw-web \
   -p 3000:3000 \
   -e WINSHAW_PASSWORD='your-strong-password' \
   -v winshaw-data:/data \
-  winshaw-web
+  winshaw-web:0.4.5-amd64
 ```
 
 如需将宿主机目录挂载为文件工作区的「容器本地」根目录，可附加挂载 `-v /path/on/host:/data/workspace`。
