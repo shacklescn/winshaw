@@ -5,6 +5,7 @@ macOS 上的 SSH 终端、SFTP 文件工作区与 AI 助手。**0.4.5** 支持�
 ## 运行
 
 - 下载：[GitHub Releases 安装包](https://github.com/shacklescn/winshaw/releases/latest)。
+- 容器 / 浏览器部署：参见 [Docker 部署指南](docs/DOCKER.md)（`docker compose up -d --build`）。
 - 系统：macOS 13 或以上，Apple Silicon（M 系列）。当前在本机 arm64 系统构建和验证；尚未在所有最低版本系统上实测。
 - 应用构建路径：`release/0.4.5/mac-arm64/winshaw.app`。
 - 安装镜像为 `release/winshaw-0.4.5-arm64.dmg`。打开镜像，将 winshaw 拖入「应用程序」。[0.4.5 验证记录](docs/VALIDATION-0.4.5.md)

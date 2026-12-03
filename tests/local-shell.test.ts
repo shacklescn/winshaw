@@ -23,3 +23,26 @@ test('local shell runs commands in a resizable pseudo terminal and cleans up on 
   assert.deepEqual(states.slice(-2),['closing','disconnected']);
   assert.match(service.getLog(info.id),/winshaw--?bash/);
 });
+
+test('python3 PTY backend runs bash with live TIOCSWINSZ resize and clean exit',async()=>{
+  const previous=process.env.WINSHAW_PTY_BACKEND;
+  process.env.WINSHAW_PTY_BACKEND='python3';
+  let output='';const states:ConnectionInfo['status'][]=[];
+  const service=new LocalShellService((event:AppEvent)=>{if(event.type==='terminal')output+=event.data;else if(event.type==='connection')states.push(event.connection.status);});
+  let info:ConnectionInfo|undefined;
+  try{
+    info=service.open();
+    assert.equal(info.kind,'local');assert.equal(info.status,'ready');
+    service.resize(info.id,118,37);
+    await new Promise(resolve=>setTimeout(resolve,800));
+    service.write(info.id,"stty size; printf 'pypty-%s\\n' \"$(basename \"$0\")\"\r");
+    await waitUntil(()=>/pypty-[-\w]+\r?\n/.test(output),'python3 PTY command output',20000,50);
+    assert.match(output,/37 118/);
+    assert.match(output,/pypty--?bash/);
+  }finally{
+    if(info)service.disconnect(info.id);
+    if(previous===undefined)delete process.env.WINSHAW_PTY_BACKEND;else process.env.WINSHAW_PTY_BACKEND=previous;
+  }
+  assert.equal(service.list()[0].status,'disconnected');
+  assert.deepEqual(states.slice(-2),['closing','disconnected']);
+});

@@ -139,7 +139,7 @@ function setupIPC(){
   handle('exportLog',async(id:string)=>{const r=await dialog.showSaveDialog(window!,{title:'导出终端日志（包含终端输出，请留意敏感内容）',defaultPath:`winshaw-${Date.now()}.log`});if(r.canceled||!r.filePath)return false;await writeFile(r.filePath,local.has(id)?local.getLog(id):ssh.getLog(id),{mode:0o600});return true;});
   handle('listFiles',l=>files.list(l));handle('mutateFile',m=>files.mutate(m));handle('readText',l=>files.readText(l));handle('writeText',d=>files.writeText(d));
   handle('enqueueTransfer',r=>transfers.enqueue(r));handle('controlTransfer',(id,a)=>transfers.control(id,a));
-  handle('pickPath',async(kind:string)=>{if(!['file','directory','upload','key'].includes(kind))throw new Error('选择器类型无效');const r=await dialog.showOpenDialog(window!,{title:kind==='key'?'选择 SSH 私钥':kind==='directory'?'选择本地目录':'选择文件或文件夹',properties:kind==='directory'?['openDirectory']:kind==='upload'?['openFile','openDirectory','multiSelections']:['openFile']});return r.canceled?[]:r.filePaths;});
+  handle('pickPath',async(kind:string)=>{if(!['file','directory','upload','upload-directory','key'].includes(kind))throw new Error('选择器类型无效');const r=await dialog.showOpenDialog(window!,{title:kind==='key'?'选择 SSH 私钥':kind==='directory'||kind==='upload-directory'?'选择本地目录':'选择文件或文件夹',properties:kind==='directory'||kind==='upload-directory'?['openDirectory']:kind==='upload'?['openFile','openDirectory','multiSelections']:['openFile']});return r.canceled?[]:r.filePaths;});
   handle('revealPath',(p:string)=>{if(typeof p!=='string'||p.includes('\0')||!path.isAbsolute(p))throw new Error('无效路径');shell.showItemInFolder(p);});
   handle('knownHosts',()=>store.knownHosts());handle('forgetHost',(host:string)=>store.forgetHost(host));
 }

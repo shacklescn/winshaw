@@ -29,6 +29,9 @@ export interface ConnectionInfo {
 }
 export interface HostKeyRequest { host: string; port: number; fingerprint: string; previous?: string }
 export interface AuthPrompt { name: string; instructions: string; prompts: { prompt: string; echo: boolean }[] }
+export type WebPrompt =
+  | { id: string; kind: 'host-key'; title: string; message: string; detail: string; buttons: string[]; danger?: boolean }
+  | { id: string; kind: 'auth'; prompt: AuthPrompt };
 export interface FileLocation { side: 'local' | 'remote'; path: string; connectionId?: string }
 export interface FileEntry {
   name: string; path: string; type: 'directory' | 'file' | 'symlink'; size: number; mtime: number; mode: number;
@@ -62,7 +65,7 @@ export interface ExportSessionSelection {
   groups: string[];
   omitUnselectedJumpLinks?: boolean;
 }
-export interface Bootstrap { state: AppState; home: string; platform: string; version: string; connections: ConnectionInfo[]; transfers: TransferTask[] }
+export interface Bootstrap { state: AppState; home: string; platform: string; version: string; connections: ConnectionInfo[]; transfers: TransferTask[]; runtime?: 'electron' | 'web' }
 export interface WinshawAPI {
   listSSHKeys(): Promise<SavedSSHKey[]>;
   importSSHKey(input: ImportSSHKey): Promise<SavedSSHKey>;
@@ -98,8 +101,9 @@ export interface WinshawAPI {
   writeText(document: TextDocument): Promise<TextDocument>;
   enqueueTransfer(request: TransferRequest): Promise<TransferTask[]>;
   controlTransfer(id: string, action: TransferAction): Promise<void>;
-  pickPath(kind: 'file' | 'directory' | 'upload' | 'key'): Promise<string[]>;
+  pickPath(kind: 'file' | 'directory' | 'upload' | 'upload-directory' | 'key'): Promise<string[]>;
   droppedFilePath(file: File): string;
+  uploadDroppedFiles?(files: File[]): Promise<string[]>;
   revealPath(path: string): Promise<void>;
   knownHosts(): Promise<Record<string, string>>;
   forgetHost(host: string): Promise<void>;

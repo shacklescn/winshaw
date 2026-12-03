@@ -1,0 +1,12 @@
+.git
+.DS_Store
+node_modules
+dist
+release
+artifacts
+build
+docs
+tests
+.superpowers
+*.log
+*.dmg

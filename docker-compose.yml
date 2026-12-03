@@ -1,0 +1,24 @@
+services:
+  winshaw:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: winshaw-web:latest
+    container_name: winshaw-web
+    restart: unless-stopped
+    ports:
+      - "${WINSHAW_PORT:-3000}:3000"
+    environment:
+      WINSHAW_HOST: 0.0.0.0
+      WINSHAW_PORT: 3000
+      WINSHAW_DATA_DIR: /data
+      WINSHAW_LOCAL_DIR: /data/workspace
+      # 强烈建议暴露到局域网或公网前设置访问密码：
+      WINSHAW_PASSWORD: "${WINSHAW_PASSWORD:-}"
+      # 可选：固定加密主密钥；留空会在 /data/.master.key 自动生成并持久化：
+      WINSHAW_SECRET_KEY: "${WINSHAW_SECRET_KEY:-}"
+    volumes:
+      - winshaw-data:/data
+
+volumes:
+  winshaw-data:

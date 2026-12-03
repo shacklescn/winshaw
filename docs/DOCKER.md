@@ -1,0 +1,75 @@
+# Winshaw 容器化与浏览器端部署指南
+
+在 `feat/docker-web` 分支上，Winshaw 可以作为独立 Docker 容器运行，并通过任意现代浏览器访问，功能与 macOS 桌面端保持一致：
+
+- 多标签 SSH2 终端、拖拽排序、双终端分屏、显式广播、命令片段、终端搜索、字号/滚轮与主题设置
+- 点击标签栏 `+` 新建容器本地 `bash` 终端，支持自适应窗口尺寸与退出清理
+- 对标 Xshell 的终端顶部右键菜单（复制会话、免重认证复制 SSH 渠道、重新连接、断开连接、批量关闭标签、属性）
+- 刷新浏览器自动保留已连接的会话标签与近期终端输出缓冲
+- SFTP 双栏文件浏览与传输队列、远端 UTF-8 文本在线编辑、浏览器直接拖放/选择文件或文件夹上传到远端、双击容器本地文件直接下载到浏览器
+- 主机 SHA256 指纹首次信任与变更确认弹窗、密码/私钥口令/交互式（MFA/OTP）认证弹窗
+- 加密保存会话凭据、SSH Key 库与 AI 助手配置（AES-256-GCM 落盘到持久化卷 `/data`）
+- 会话分组管理、选择性导出 JSON、导入 JSON / OpenSSH 配置、导出终端日志与 SSH 私钥（浏览器自动下载）
+
+## 快速启动（Docker Compose）
+
+```bash
+# 1. 启动（建议设置访问密码）
+WINSHAW_PASSWORD='your-strong-password' docker compose up -d --build
+
+# 2. 浏览器访问
+open http://127.0.0.1:3000
+```
+
+如果不设置 `WINSHAW_PASSWORD`，服务会在无登录页模式下直接进入工作区（适合仅绑定本机回环或已由前置网关鉴权的场景）。
+
+## 使用 `docker build` / `docker run`
+
+```bash
+docker build -t winshaw-web .
+
+docker run -d --name winshaw-web \
+  -p 3000:3000 \
+  -e WINSHAW_PASSWORD='your-strong-password' \
+  -v winshaw-data:/data \
+  winshaw-web
+```
+
+如需将宿主机目录挂载为文件工作区的「容器本地」根目录，可附加挂载 `-v /path/on/host:/data/workspace`。
+
+## 环境变量
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `WINSHAW_PORT` / `PORT` | `3000` | HTTP 与 WebSocket 监听端口 |
+| `WINSHAW_HOST` / `HOST` | `0.0.0.0` | 监听地址 |
+| `WINSHAW_DATA_DIR` | `/data` | 会话配置、SSH Key 库、已知主机、加密主密钥与上传中转目录 |
+| `WINSHAW_LOCAL_DIR` | `/data/workspace` | 文件工作区左侧默认目录及本地 `bash` 终端初始目录 |
+| `WINSHAW_PASSWORD` | 空 | 可选浏览器登录密码；启用后使用 `HttpOnly + SameSite=Strict` Cookie 鉴权并限制暴力尝试 |
+| `WINSHAW_SECRET_KEY` | 空 | 可选主加密口令（AES-256-GCM）；留空时首次启动自动生成 32 字节随机密钥保存至 `/data/.master.key`（权限 `0600`） |
+
+## 反向代理（Nginx / Caddy / Traefik）
+
+部署在 HTTPS 反向代理后时，需确保代理转发 `/ws` 的 WebSocket Upgrade 头以及 `Host`、`X-Forwarded-Proto`：
+
+```nginx
+location / {
+  proxy_pass http://127.0.0.1:3000;
+  proxy_http_version 1.1;
+  proxy_set_header Host $host;
+  proxy_set_header X-Forwarded-Proto $scheme;
+  proxy_set_header Upgrade $http_upgrade;
+  proxy_set_header Connection "upgrade";
+  proxy_read_timeout 3600s;
+  client_max_body_size 512m;
+}
+```
+
+## 本地直接运行 Web 模式（无需 Docker）
+
+```bash
+pnpm run build:web
+WINSHAW_PORT=3000 pnpm run start:web
+```
+
+健康检查接口：`GET /healthz`（返回 `{"ok":true,"version":"..."}`）。
