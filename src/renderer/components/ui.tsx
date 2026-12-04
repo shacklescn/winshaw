@@ -45,7 +45,7 @@ export function ErrorMessage({ error }: { error: string }) { return error ? <div
 export function Spinner() { return <LoaderCircle size={16} className="spin"/>; }
 export function FileIcon({ entry }: { entry: FileEntry }) { return entry.type === 'directory' ? <Folder size={16} className="folder-icon"/> : entry.type === 'symlink' ? <Link size={15} className="muted"/> : <FileText size={15} className="muted"/>; }
 export const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
-export const uid = () => crypto.randomUUID();
+export { uid } from '../uid';
 export function sizeText(value: number): string { if (!Number.isFinite(value) || value < 0) return '—'; if (value < 1024) return `${value} B`; if (value < 1024 ** 2) return `${(value / 1024).toFixed(1)} KB`; if (value < 1024 ** 3) return `${(value / 1024 ** 2).toFixed(1)} MB`; return `${(value / 1024 ** 3).toFixed(1)} GB`; }
 export function baseName(path: string) { return path.replace(/\/+$/, '').split('/').at(-1) || ''; }
 export function joinPath(directory: string, name: string) { return `${directory.replace(/\/+$/, '')}/${name}`; }

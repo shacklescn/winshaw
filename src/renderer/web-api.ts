@@ -1,3 +1,4 @@
+import { uid } from './uid';
 import type { AppEvent, WebPrompt, WinshawAPI } from '../shared/types';
 
 export interface WebBridgeControl {
@@ -51,11 +52,6 @@ function pickBrowserFiles(options: { accept?: string; multiple?: boolean; direct
     window.addEventListener('focus', onFocus, { once: true });
     input.click();
   });
-}
-
-function randomBatchId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 /** Installs window.winshaw backed by HTTP RPC + WebSocket when running inside a standard browser. */
@@ -150,7 +146,7 @@ export function createWebBridge(): { api: WinshawAPI; control: WebBridgeControl 
 
   async function uploadFilesToStaging(files: File[], kind: 'file' | 'key', asDirectory = false): Promise<string[]> {
     if (!files.length) return [];
-    const batch = randomBatchId();
+    const batch = uid();
     const uploadedPaths: string[] = [];
     let rootFolder: string | undefined;
     for (const file of files) {

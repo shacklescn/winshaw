@@ -27,20 +27,27 @@ const dataDir = path.join(root, 'data');
 const localDir = path.join(root, 'workspace');
 let authCount = 0;
 const sshServer = await startTestServer({ onAuth: () => authCount++ });
-const web = await createWebServer({
+const serverOptions = {
   host: '127.0.0.1',
   port: 0,
   dataDir,
   localDir,
   staticDir: path.resolve('dist/renderer'),
   password: 'web-e2e-password',
-});
+};
+let web = await createWebServer(serverOptions);
 
 let browser;
 try {
   await writeFile(path.join(sshServer.root, 'remote.txt'), 'initial remote line\n');
   const executablePath = findBrowserExecutable();
-  browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+  // Unlike localhost, a regular HTTP hostname exposes the same browser APIs as a remote IP.
+  // Resolve only in this test browser and keep the server bound to the loopback interface.
+  browser = await chromium.launch({
+    headless: true,
+    args: ['--host-resolver-rules=MAP winshaw.test 127.0.0.1', '--no-proxy-server'],
+    ...(executablePath ? { executablePath } : {}),
+  });
   const context = await browser.newContext({ viewport: { width: 1366, height: 860 }, acceptDownloads: true });
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
@@ -48,13 +55,31 @@ try {
   page.on('pageerror', error => errors.push(error.message));
 
   // 1. Open browser -> Login Gate -> authenticate with WINSHAW_PASSWORD.
-  await page.goto(web.url);
+  await page.goto(`http://winshaw.test:${web.port}`);
+  assert.deepEqual(await page.evaluate(() => [window.isSecureContext, typeof crypto.randomUUID]), [false, 'undefined']);
   await page.getByLabel('访问密码', { exact: true }).fill('wrong-password');
   await page.getByRole('button', { name: '进入工作区', exact: true }).click();
   await page.getByText('访问密码错误').waitFor();
   await page.getByLabel('访问密码', { exact: true }).fill('web-e2e-password');
   await page.getByRole('button', { name: '进入工作区', exact: true }).click();
   await page.getByRole('button', { name: '新建会话', exact: true }).first().waitFor();
+
+  // Save without connecting, just as a user configuring a host from an ordinary HTTP origin would.
+  await page.getByRole('button', { name: '新建会话', exact: true }).first().click();
+  const savedName = 'HTTP saved session';
+  const createDialog = page.getByRole('dialog', { name: '新建 SSH 会话', exact: true });
+  await waitUntil(async () => {
+    assert.deepEqual(errors, [], 'opening the form must not crash the renderer');
+    return createDialog.isVisible();
+  }, 'new SSH session dialog over HTTP');
+  await createDialog.getByLabel('会话名称', { exact: true }).fill(savedName);
+  await createDialog.getByLabel('主机地址', { exact: true }).fill('example.invalid');
+  await createDialog.getByLabel('用户名', { exact: true }).fill('test');
+  await createDialog.getByRole('button', { name: '保存会话', exact: true }).click();
+  const savedSession = page.locator('.session-item').filter({ hasText: savedName });
+  await savedSession.waitFor();
+  await page.reload();
+  await savedSession.waitFor();
 
   // 2. Local bash shell via '+' button works over WebSocket.
   await page.getByLabel('新建本地终端 ⌘T').click();
@@ -132,8 +157,20 @@ try {
   await page.getByLabel('退出登录', { exact: true }).click();
   await page.getByLabel('访问密码', { exact: true }).waitFor();
 
+  await web.close();
+  web = await createWebServer(serverOptions);
+  // Also check the persisted session on the secure-context localhost path after a fresh server boot.
+  await page.goto(web.url);
+  assert.deepEqual(await page.evaluate(() => [window.isSecureContext, typeof crypto.randomUUID]), [true, 'function']);
+  await page.getByLabel('访问密码', { exact: true }).fill('web-e2e-password');
+  await page.getByRole('button', { name: '进入工作区', exact: true }).click();
+  await savedSession.waitFor();
+  await page.getByRole('button', { name: '新建会话', exact: true }).first().click();
+  await createDialog.waitFor();
+  await createDialog.getByRole('button', { name: '取消', exact: true }).click();
+
   assert.deepEqual(errors, []);
-  console.log('PASS: browser container edition supports login gate, bash local shell, SSH + host key modal, tab right-click channel duplication, reload recovery, SFTP edit, browser export and logout');
+  console.log('PASS: ordinary HTTP session creation, save, refresh and server restart; browser login, local shell, SSH and host trust, channel duplication, SFTP edit, export and logout');
 } finally {
   if (browser) await browser.close();
   await web.close();

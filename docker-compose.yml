@@ -6,7 +6,7 @@ services:
       dockerfile: Dockerfile
       platforms:
         - "${WINSHAW_PLATFORM:-linux/amd64}"
-    image: winshaw-web:0.4.5-amd64
+    image: winshaw-web:0.4.5-amd64-r1
     container_name: winshaw-web
     restart: unless-stopped
     ports:

@@ -7,7 +7,7 @@ import { GroupPicker } from './GroupPicker';
 import { KeyManager } from './KeyManager';
 
 export function SessionForm({ initial, prefill, sessions, groups = [], api, onClose, onSaved }: { initial?: Session; prefill?: Partial<Session>; sessions: Session[]; groups?: string[]; api: WinshawAPI; onClose: () => void; onSaved: (session: Session, connect: boolean) => void }) {
-  const [session, setSession] = useState<Session>(initial ? structuredClone(initial) : { id: uid(), name: '', group: '我的服务器', host: '', port: 22, username: '', auth: 'password', favorite: false, color: '#72d9bb', tags: [], keepalive: 30, remotePath: '.', tunnels: [], ...prefill });
+  const [session, setSession] = useState<Session>(() => initial ? structuredClone(initial) : { id: uid(), name: '', group: '我的服务器', host: '', port: 22, username: '', auth: 'password', favorite: false, color: '#72d9bb', tags: [], keepalive: 30, remotePath: '.', tunnels: [], ...prefill });
   const [secret, setSecret] = useState('');
   const [remember, setRemember] = useState(false);
   const [advanced, setAdvanced] = useState(false);

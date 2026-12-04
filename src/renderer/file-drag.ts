@@ -1,3 +1,4 @@
+import { uid } from './uid';
 import type { FileEntry, FileLocation } from '../shared/types';
 
 export const FILE_DRAG_MIME = 'application/x-winshaw-file-drag';
@@ -18,7 +19,7 @@ export class FileDragRegistry {
     this.clear();
     const destination = panes[opposite(source.location.side)];
     if (!source.entries.length || !samePane(panes[source.location.side], source) || !destination) return;
-    const token = crypto.randomUUID();
+    const token = uid();
     this.active = { token, source: freezeSnapshot(source), destination: freezeSnapshot(destination) };
     return token;
   }

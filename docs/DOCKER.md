@@ -30,22 +30,22 @@ open http://127.0.0.1:3000
 ```bash
 # 构建并加载到本地 Docker（linux/amd64）
 docker buildx build --platform linux/amd64 \
-  -t winshaw-web:0.4.5-amd64 \
+  -t winshaw-web:0.4.5-amd64-r1 \
   -t winshaw-web:latest \
   --load .
 
 # 核对镜像架构（应输出 linux/amd64）
-docker image inspect winshaw-web:0.4.5-amd64 --format '{{.Os}}/{{.Architecture}}'
+docker image inspect winshaw-web:0.4.5-amd64-r1 --format '{{.Os}}/{{.Architecture}}'
 
 # 如需拷贝到离线 / x86 Linux 服务器导入运行：
-docker save winshaw-web:0.4.5-amd64 | gzip -c > release/winshaw-web-0.4.5-linux-amd64.tar.gz
+docker save winshaw-web:0.4.5-amd64-r1 | gzip -c > release/winshaw-web-0.4.5-linux-amd64-r1.tar.gz
 # 在目标 x86 服务器上加载并启动：
-# gunzip -c winshaw-web-0.4.5-linux-amd64.tar.gz | docker load
+# gunzip -c winshaw-web-0.4.5-linux-amd64-r1.tar.gz | docker load
 docker run -d --name winshaw-web \
   -p 3000:3000 \
   -e WINSHAW_PASSWORD='your-strong-password' \
   -v winshaw-data:/data \
-  winshaw-web:0.4.5-amd64
+  winshaw-web:0.4.5-amd64-r1
 ```
 
 如需将宿主机目录挂载为文件工作区的「容器本地」根目录，可附加挂载 `-v /path/on/host:/data/workspace`。
