@@ -31,7 +31,7 @@ ARG DEBIAN_MIRROR=""
 WORKDIR /app
 RUN if [ -n "$DEBIAN_MIRROR" ]; then sed -i "s|http://deb.debian.org|$DEBIAN_MIRROR|g" /etc/apt/sources.list.d/debian.sources; fi \
   && apt-get -o Acquire::Retries=5 update \
-  && apt-get -o Acquire::Retries=5 install -y --no-install-recommends bash ca-certificates openssh-client python3 tini \
+  && apt-get -o Acquire::Retries=5 install -y --no-install-recommends bash ca-certificates lrzsz openssh-client python3 tini \
   && rm -rf /var/lib/apt/lists/* \
   && useradd -m -s /bin/bash -u 10001 winshaw \
   && mkdir -p /data/workspace \

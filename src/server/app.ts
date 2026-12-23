@@ -69,7 +69,7 @@ function readPackageVersion(): string {
       }
     } catch { /* Try next path. */ }
   }
-  return '0.4.5';
+  return '0.4.6';
 }
 
 function validateCredentials(value: unknown): Credentials | undefined {
@@ -250,7 +250,7 @@ export async function createWebServer(options: WebServerOptions): Promise<Runnin
 
   const emit = (event: AppEvent) => hub.broadcast(event);
   const changed = () => { const state = store.read(); emit({ type: 'state', state }); return state; };
-  const prompts = new PromptBroker(payload => hub.broadcast(payload));
+  const prompts = new PromptBroker(payload => hub.broadcast(payload), uploadsDir);
 
   const assertKeyStore = () => { if (keyStoreError) throw new Error(keyStoreError); };
   const assertAIConfig = () => { if (aiConfigError) throw new Error(aiConfigError); };
@@ -299,6 +299,7 @@ export async function createWebServer(options: WebServerOptions): Promise<Runnin
   }
 
   ssh = new SSHService({
+    zmodem: prompts,
     emit: event => {
       if (event.type === 'connection' && ['failed', 'disconnected', 'closing'].includes(event.connection.status)) {
         transfers?.failConnection(event.connection.id);
@@ -312,7 +313,7 @@ export async function createWebServer(options: WebServerOptions): Promise<Runnin
     confirmHost: request => confirmHostKey(store, request, options => prompts.askHostKey(options)),
     promptAuth: prompt => prompts.askAuth(prompt),
   });
-  local = new LocalShellService(emit, { cwd: localDir });
+  local = new LocalShellService(emit, { cwd: localDir, zmodem: prompts });
   files = new FileService(id => ssh.getSFTP(id), id => ssh.endpointIdentity(id));
   transfers = new TransferService(files, emit);
 
@@ -421,15 +422,18 @@ export async function createWebServer(options: WebServerOptions): Promise<Runnin
     try { relPath = safeRelativeUploadPath(String(req.headers['x-upload-path'] || '')); }
     catch (error: any) { sendJson(res, error.statusCode || 400, { error: error.message }); return; }
 
-    const batchDir = path.resolve(uploadsDir, batch);
+    const staging = kind === 'zmodem' ? prompts.stageUpload(batch) : null;
+    if (kind === 'zmodem' && !staging) { sendJson(res, 410, { error: '上传请求已结束' }); return; }
+    if (staging && relPath.includes('/')) { sendJson(res, 400, { error: '请选择普通文件' }); return; }
+    const batchDir = staging?.dir ?? path.resolve(uploadsDir, batch);
     const target = path.resolve(batchDir, relPath);
     if (!target.startsWith(batchDir + path.sep)) { sendJson(res, 400, { error: '上传路径越界' }); return; }
     await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
 
     const limit = kind === 'key' ? MAX_KEY_UPLOAD_BYTES : MAX_UPLOAD_BYTES;
-    const mode = kind === 'key' ? 0o600 : 0o644;
+    const mode = staging || kind === 'key' ? 0o600 : 0o644;
     let total = 0;
-    const out = createWriteStream(target, { mode });
+    const out = createWriteStream(target, { mode, flags: staging ? 'wx' : 'w' });
     try {
       await new Promise<void>((resolve, reject) => {
         req.on('data', (chunk: Buffer) => {
@@ -446,7 +450,11 @@ export async function createWebServer(options: WebServerOptions): Promise<Runnin
         req.on('error', reject);
         out.on('error', reject);
       });
-      sendJson(res, 200, { path: target, batchDir });
+      if (staging) {
+        const handle = staging.register(target);
+        if (!handle) throw Object.assign(new Error('上传请求已结束'), { statusCode: 410 });
+        sendJson(res, 200, { path: handle });
+      } else sendJson(res, 200, { path: target, batchDir });
     } catch (error: any) {
       await rm(target, { force: true }).catch(() => {});
       sendJson(res, error.statusCode || 500, { error: error instanceof Error ? error.message : '上传失败' });
@@ -554,6 +562,14 @@ export async function createWebServer(options: WebServerOptions): Promise<Runnin
 
       if (method === 'POST' && url.pathname === '/api/upload') {
         await handleUpload(req, res);
+        return;
+      }
+
+      if (method === 'GET' && url.pathname === '/api/zmodem/download') {
+        if (!isAuthenticated(req)) { sendJson(res, 401, { error: '请先登录' }); return; }
+        if (!prompts.acceptDownload(url.searchParams.get('id') || '', res)) {
+          sendJson(res, 410, { error: '下载请求已结束' });
+        }
         return;
       }
 

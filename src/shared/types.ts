@@ -31,7 +31,9 @@ export interface HostKeyRequest { host: string; port: number; fingerprint: strin
 export interface AuthPrompt { name: string; instructions: string; prompts: { prompt: string; echo: boolean }[] }
 export type WebPrompt =
   | { id: string; kind: 'host-key'; title: string; message: string; detail: string; buttons: string[]; danger?: boolean }
-  | { id: string; kind: 'auth'; prompt: AuthPrompt };
+  | { id: string; kind: 'auth'; prompt: AuthPrompt }
+  | { id: string; kind: 'zmodem-upload'; session: string }
+  | { id: string; kind: 'zmodem-download'; session: string; name: string; size: number };
 export interface FileLocation { side: 'local' | 'remote'; path: string; connectionId?: string }
 export interface FileEntry {
   name: string; path: string; type: 'directory' | 'file' | 'symlink'; size: number; mtime: number; mode: number;

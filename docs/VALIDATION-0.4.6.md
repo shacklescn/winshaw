@@ -14,3 +14,9 @@
 在 macOS 上安装开发依赖和 lrzsz，运行 `pnpm run build` 与 `pnpm run test:lrzsz`。可用环境变量 `WINSHAW_SZ` 和 `WINSHAW_RZ` 指向指定版本的可执行文件，`WINSHAW_APP` 指向已打包的 winshaw.app/Contents/MacOS/winshaw。测试需要 Python 3 提供真实 PTY。
 
 仅覆盖默认 ZMODEM 模式。XMODEM、YMODEM、断点续传及经 tmux 等中间层改写字节流的情况未验证。
+
+## 浏览器和 linux/amd64
+
+- Web 分支类型检查、167 项测试及原有浏览器端到端测试通过。普通 HTTP 页面分别与 0.12.20 和 0.13.1 的回环 SSH 服务器互传文件，核对下载字节、多文件、空文件、中文名、一次性下载链接、取消和终端恢复。
+- 发布镜像使用本地 0.4.5-amd64-r1 运行环境，加入 Debian bookworm 的 lrzsz 0.12.21-10+b1 和本版 Web 构建产物。Docker Hub 获取构建前端超时，本次未完成从头联网构建。Apple Silicon 上运行 linux/amd64 容器，通过健康检查和真实浏览器内的容器本地终端双向传输验证。离线包通过 docker load 校验。
+- 在该分支构建 Web 后执行 `pnpm run test:web:lrzsz` 可运行 SSH 互传测试。设置 `WINSHAW_TEST_CONTAINER_PORT` 与 `WINSHAW_TEST_PASSWORD` 可改测绑定回环地址的临时容器。只在空白测试容器里运行该模式，测试会在工作目录写入同名样本。

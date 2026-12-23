@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createSecretCodec } from '../src/server/crypto';
 import { createWebServer } from '../src/server/app';
+import { PromptBroker } from '../src/server/prompts';
 
 test('container AES-256-GCM secret codec persists master key and rejects tampering', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'winshaw-crypto-'));
@@ -66,6 +67,18 @@ test('web server enforces password auth, CSRF header, health check, upload stagi
   assert.match(setCookie, /HttpOnly/i);
   const cookie = setCookie.split(';')[0];
 
+  // ZMODEM URLs require a valid session and a pending server-issued prompt.
+  const zurl = srv.url + '/api/zmodem/download?id=expired';
+  assert.equal((await fetch(zurl)).status, 401);
+  assert.equal((await fetch(zurl, { headers: { Cookie: cookie } })).status, 410);
+  const expiredUpload = await fetch(srv.url + '/api/upload', {
+    method: 'POST', headers: {
+      Cookie: cookie, 'X-Winshaw-Client': '1', 'X-Upload-Batch': 'expired',
+      'X-Upload-Kind': 'zmodem', 'X-Upload-Path': 'example.jar',
+    }, body: 'not accepted'
+  });
+  assert.equal(expiredUpload.status, 410);
+
   // Authenticated RPC succeeds and returns runtime: 'web'.
   const bootRes = await fetch(`${srv.url}/api/rpc/bootstrap`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Winshaw-Client': '1', Cookie: cookie }, body: '[]' });
   assert.equal(bootRes.status, 200);
@@ -100,4 +113,40 @@ test('web server enforces password auth, CSRF header, health check, upload stagi
   assert.equal(logout.status, 200);
   const afterLogout = await fetch(`${srv.url}/api/rpc/bootstrap`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Winshaw-Client': '1', Cookie: cookie }, body: '[]' });
   assert.equal(afterLogout.status, 401);
+});
+
+test('rz accepts only handles issued for that prompt and rejects stale submissions', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'winshaw-prompts-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const broker = new PromptBroker(() => {}, root);
+  const first = new AbortController(), second = new AbortController();
+  const a = broker.upload('first', first.signal);
+  const b = broker.upload('second', second.signal);
+  const [one, two] = broker.list();
+  const staging = broker.stageUpload(one.id)!;
+  const file = path.join(staging.dir, 'sample.jar');
+  const key = staging.register(file);
+  broker.respond(one.id, ['/etc/passwd']);
+  broker.respond(two.id, [key]);
+  broker.respond(one.id, [key, key]);
+  assert.equal(broker.list().length, 2);
+  broker.respond(one.id, [key]);
+  assert.deepEqual(await a, [file]);
+  assert.equal(staging.register(file), null);
+  assert.equal(broker.stageUpload(one.id), null);
+  first.abort();
+  second.abort();
+  assert.deepEqual(await b, []);
+  assert.equal(broker.list().length, 0);
+});
+
+test('disconnect closes a pending sz confirmation without exposing a stream', async () => {
+  const broker = new PromptBroker(() => {}, tmpdir());
+  const controller = new AbortController();
+  const saving = broker.download('session', 'example.jar', 1, controller.signal);
+  broker.respond(broker.list()[0].id, true);
+  assert.equal(broker.list().length, 1);
+  controller.abort();
+  assert.equal(await saving, null);
+  assert.deepEqual(broker.list(), []);
 });

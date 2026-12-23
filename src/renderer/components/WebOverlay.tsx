@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { FolderOpen, LockKeyhole, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Download, Upload, FolderOpen, LockKeyhole, ShieldAlert, ShieldCheck } from 'lucide-react';
 import type { WebPrompt } from '../../shared/types';
 import type { WebBridgeControl } from '../web-api';
 import { Button, ErrorMessage, Field, Modal, Spinner, errorText } from './ui';
@@ -123,6 +123,8 @@ export function WebShell({ control, renderApp }: { control: WebBridgeControl; re
         </footer>
       </form>
     </Modal>}
+    {(currentPrompt?.kind === 'zmodem-upload' || currentPrompt?.kind === 'zmodem-download') &&
+      <TransferPrompt key={currentPrompt.id} prompt={currentPrompt} control={control}/>}
     {dirDialog && <Modal title="选择容器本地目录" onClose={() => { dirDialog.resolve(null); setDirDialog(null); }}>
       <form onSubmit={event => { event.preventDefault(); const value = dirDialog.value.trim(); dirDialog.resolve(value || null); setDirDialog(null); }}>
         <div className="modal-body">
@@ -138,4 +140,45 @@ export function WebShell({ control, renderApp }: { control: WebBridgeControl; re
       </form>
     </Modal>}
   </>;
+}
+
+type TransferRequest = Extract<WebPrompt, { kind: 'zmodem-upload' | 'zmodem-download' }>;
+
+function TransferPrompt({ prompt, control }: { prompt: TransferRequest; control: WebBridgeControl }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const picking = useRef<AbortController | null>(null);
+  useEffect(() => () => picking.current?.abort(), []);
+  const cancel = () => control.respondPrompt(prompt.id, null);
+  const upload = async () => {
+    const controller = new AbortController();
+    picking.current = controller;
+    setBusy(true);
+    setError('');
+    try {
+      const handles = await control.pickZmodemFiles(prompt.id, controller.signal);
+      if (!controller.signal.aborted) control.respondPrompt(prompt.id, handles.length ? handles : null);
+    } catch (reason) {
+      if (!controller.signal.aborted) { setError(errorText(reason)); setBusy(false); }
+    }
+  };
+  const receiving = prompt.kind === 'zmodem-download';
+  return <Modal title={receiving ? 'sz · 下载文件' : 'rz · 上传文件'} onClose={cancel}>
+    <div className="modal-body">
+      <div className="form-intro">
+        <span className="intro-icon">{receiving ? <Download size={20}/> : <Upload size={20}/>}</span>
+        <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+          <strong>{receiving ? prompt.name : prompt.session}</strong>
+          <p>{receiving ? prompt.session + ' · ' + prompt.size.toLocaleString() + ' 字节' : '可选择多个文件上传到当前终端目录，每个文件最多 512 MiB。'}</p>
+        </div>
+      </div>
+      <ErrorMessage error={error}/>
+    </div>
+    <footer className="modal-footer">
+      <Button onClick={cancel}>取消</Button>
+      {receiving
+        ? <a className="button primary" download={prompt.name} href={'/api/zmodem/download?id=' + encodeURIComponent(prompt.id)}>下载文件</a>
+        : <Button tone="primary" disabled={busy} onClick={() => void upload()}>{busy ? <><Spinner/>正在准备文件…</> : '选择文件'}</Button>}
+    </footer>
+  </Modal>;
 }

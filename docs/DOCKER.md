@@ -11,6 +11,14 @@
 - 加密保存会话凭据、SSH Key 库与 AI 助手配置（AES-256-GCM 落盘到持久化卷 `/data`）
 - 会话分组管理、选择性导出 JSON、导入 JSON / OpenSSH 配置、导出终端日志与 SSH 私钥（浏览器自动下载）
 
+## 在浏览器内使用 lrzsz
+
+0.4.6 镜像包含 lrzsz，支持容器本地终端。使用 SSH 时，对应命令需要安装在远端主机上。
+
+- 在远端输入 `sz /path/to/file.jar`，核对会话名和文件名，点击「下载文件」保存到浏览器。多文件逐一确认，下载链接仅对本次请求有效。
+- 执行 `rz` 后点击「选择文件」可多选上传。单个文件最多 512 MiB。浏览器会先上传到容器的临时目录，传输结束或取消后自动清理。
+- 点击「取消」或在传输时按 `Ctrl+C` 中止批次。传输需要保持页面和连接可用。请根据反向代理的请求大小及超时配置选择合适的文件大小。
+
 ## 快速启动（Docker Compose，默认 x86_64 / `linux/amd64`）
 
 ```bash
@@ -30,22 +38,22 @@ open http://127.0.0.1:3000
 ```bash
 # 构建并加载到本地 Docker（linux/amd64）
 docker buildx build --platform linux/amd64 \
-  -t winshaw-web:0.4.5-amd64-r1 \
+  -t winshaw-web:0.4.6-amd64 \
   -t winshaw-web:latest \
   --load .
 
 # 核对镜像架构（应输出 linux/amd64）
-docker image inspect winshaw-web:0.4.5-amd64-r1 --format '{{.Os}}/{{.Architecture}}'
+docker image inspect winshaw-web:0.4.6-amd64 --format '{{.Os}}/{{.Architecture}}'
 
 # 如需拷贝到离线 / x86 Linux 服务器导入运行：
-docker save winshaw-web:0.4.5-amd64-r1 | gzip -c > release/winshaw-web-0.4.5-linux-amd64-r1.tar.gz
+docker save winshaw-web:0.4.6-amd64 | gzip -c > release/winshaw-web-0.4.6-linux-amd64.tar.gz
 # 在目标 x86 服务器上加载并启动：
-# gunzip -c winshaw-web-0.4.5-linux-amd64-r1.tar.gz | docker load
+# gunzip -c winshaw-web-0.4.6-linux-amd64.tar.gz | docker load
 docker run -d --name winshaw-web \
   -p 3000:3000 \
   -e WINSHAW_PASSWORD='your-strong-password' \
   -v winshaw-data:/data \
-  winshaw-web:0.4.5-amd64-r1
+  winshaw-web:0.4.6-amd64
 ```
 
 如需将宿主机目录挂载为文件工作区的「容器本地」根目录，可附加挂载 `-v /path/on/host:/data/workspace`。

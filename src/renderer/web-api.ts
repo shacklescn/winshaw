@@ -5,6 +5,7 @@ export interface WebBridgeControl {
   connectSocket(): void;
   disconnectSocket(): void;
   respondPrompt(id: string, value: unknown): void;
+  pickZmodemFiles(id: string, signal: AbortSignal): Promise<string[]>;
   onPrompt(listener: (prompts: WebPrompt[]) => void): () => void;
   onAuthRequired(listener: () => void): () => void;
   setDirectoryPicker(picker: () => Promise<string | null>): void;
@@ -144,9 +145,8 @@ export function createWebBridge(): { api: WinshawAPI; control: WebBridgeControl 
     return data.result as T;
   }
 
-  async function uploadFilesToStaging(files: File[], kind: 'file' | 'key', asDirectory = false): Promise<string[]> {
+  async function uploadFilesToStaging(files: File[], kind: 'file' | 'key' | 'zmodem', asDirectory = false, batch = uid(), signal?: AbortSignal): Promise<string[]> {
     if (!files.length) return [];
-    const batch = uid();
     const uploadedPaths: string[] = [];
     let rootFolder: string | undefined;
     for (const file of files) {
@@ -162,7 +162,7 @@ export function createWebBridge(): { api: WinshawAPI; control: WebBridgeControl 
           'X-Upload-Kind': kind,
           'X-Upload-Path': encodeURIComponent(relative),
         },
-        body: file,
+        body: file, signal,
       });
       if (response.status === 401) { notifyAuthRequired(); throw new Error('请先登录'); }
       const data = await response.json().catch(() => ({}));
@@ -278,6 +278,11 @@ export function createWebBridge(): { api: WinshawAPI; control: WebBridgeControl 
       socket = null;
       activePrompts = [];
       notifyPrompts();
+    },
+    async pickZmodemFiles(id, signal) {
+      const files = await pickBrowserFiles({ multiple: true });
+      if (files.some(file => file.size > 512 * 1024 * 1024)) throw new Error('浏览器单文件上传不能超过 512 MiB');
+      return uploadFilesToStaging(files, 'zmodem', false, id, signal);
     },
     respondPrompt(id, value) {
       sendWS({ type: 'prompt-response', id, value });
