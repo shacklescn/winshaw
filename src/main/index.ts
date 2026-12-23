@@ -5,6 +5,7 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import ssh2 from 'ssh2';
 import {Store} from './store';
+import {desktopZmodem} from './zmodem-desktop';
 import {SSHService} from './ssh';
 import {LocalShellService} from './local-shell';
 import {FileService} from './files';
@@ -61,7 +62,9 @@ async function prepareCredentials(session:Session,credentials:Credentials,label=
 function initializeServices(){
   ai=new AIService(aiStore);
   connectionIdentities.clear();
+  const zmodem = desktopZmodem(() => window);
   ssh=new SSHService({
+    zmodem,
     emit:event=>{if(event.type==='connection'&&['failed','disconnected','closing'].includes(event.connection.status))transfers?.failConnection(event.connection.id);emit(event);},
     resolveSession:id=>store.findSession(id),getCredentials:id=>store.getCredentials(id),
     resolveSavedKey:id=>{savedKey(id);return keyStore.resolve(id);},
@@ -69,7 +72,7 @@ function initializeServices(){
     confirmHost:request=>confirmHostKey(store,request,options=>dialog.showMessageBox(window!,options)),
     promptAuth:prompt=>window?promptAuthentication(window,prompt):Promise.resolve(null)
   });
-  local=new LocalShellService(emit);
+  local=new LocalShellService(emit, { zmodem });
   files=new FileService(id=>ssh.getSFTP(id),id=>ssh.endpointIdentity(id));transfers=new TransferService(files,emit);
 }
 function validSender(event:Electron.IpcMainInvokeEvent|Electron.IpcMainEvent){return !!window&&event.sender===window.webContents&&event.senderFrame===window.webContents.mainFrame&&isTrustedRenderer(event.senderFrame.url,development);}

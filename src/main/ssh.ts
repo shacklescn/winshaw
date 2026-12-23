@@ -3,12 +3,14 @@ const { Client } = ssh2;
 import { randomUUID, createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import net from 'node:net';
+import { ZmodemChannel, type ZmodemFiles } from './zmodem';
 import { StringDecoder } from 'node:string_decoder';
 import type { AppEvent, AuthPrompt, ConnectionInfo, Credentials, HostKeyRequest, Session, TunnelRule } from '../shared/types';
 import type { RemoteSystem } from '../shared/remote-system';
 import { probeRemoteSystem } from './remote-system';
 
 interface Hooks {
+  zmodem?: ZmodemFiles;
   emit(event: AppEvent): void;
   confirmHost(request: HostKeyRequest): Promise<boolean>;
   promptAuth(prompt: AuthPrompt): Promise<string[] | null>;
@@ -33,6 +35,7 @@ interface ActiveConnection {
   info: ConnectionInfo;
   transport: Transport;
   shell?: ClientChannel;
+  zmodem?: ZmodemChannel;
   sftp?: Promise<SFTPWrapper>;
   log: string;
   ended: boolean;
@@ -136,7 +139,7 @@ export class SSHService {
   write(id: string, data: string | Buffer): void {
     const entry = this.connections.get(id);
     if (!entry || entry.info.status !== 'ready' || !entry.shell || entry.shell.destroyed) return;
-    entry.shell.write(data);
+    if (!entry.zmodem?.intercept(data)) entry.shell.write(data);
   }
   writeBinary(id: string, data: unknown): void {
     // xterm encodes classic mouse reports as ESC [ M followed by three single bytes.
@@ -295,7 +298,10 @@ export class SSHService {
           entry.log = (entry.log + data).slice(-MAX_LOG);
           this.hooks.emit({ type: 'terminal', connectionId: entry.info.id, data });
         };
-        shell.on('data', (data: Buffer) => output(decoder.write(data)));
+        const display = (data: Buffer) => output(decoder.write(data));
+        if (this.hooks.zmodem) {
+          entry.zmodem = new ZmodemChannel(shell, shell, this.hooks.zmodem, entry.info.name, display);
+        } else shell.on('data', display);
         shell.stderr.on('data', (data: Buffer) => output(stderrDecoder.write(data)));
         shell.stderr.on('error', () => {});
         shell.on('error', () => { output('\r\n[Terminal channel closed]\r\n'); });
@@ -373,6 +379,7 @@ export class SSHService {
       const entry = this.connections.get(id);
       if (!entry || entry.ended) continue;
       entry.ended = true;
+      entry.zmodem?.close();
       entry.shell?.destroy();
       const pendingSftp = entry.sftp; entry.sftp = undefined;
       void pendingSftp?.then(sftp => sftp.end()).catch(() => {});
@@ -385,6 +392,7 @@ export class SSHService {
   private cleanupConnection(entry: ActiveConnection): void {
     if (entry.ended) return;
     entry.ended = true;
+    entry.zmodem?.close();
     entry.shell?.destroy();
     const pendingSftp = entry.sftp; entry.sftp = undefined;
     void pendingSftp?.then(sftp => sftp.end()).catch(() => {});

@@ -56,7 +56,7 @@ export async function startReadlineServer(options: { gateAuthentication?: boolea
       let sequence = 0;
       let pendingSize: PtySize | undefined;
       const requests = new Map<number, { resolve: (size: PtySize) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
-      const send = (value: Record<string, unknown>) => { if (child && !child.stdin.destroyed) child.stdin.write(`${JSON.stringify(value)}\n`); };
+      const send = (value: Record<string, unknown>) => { if (child && child.stdin.writable) child.stdin.write(`${JSON.stringify(value)}\n`); };
       const item: ReadlineSession = {
         id: sessions.length + 1, windowChanges: [], actualSizes: [], input: [], output: [], stderr: [], closed: false,
         snapshot: () => new Promise((resolve, reject) => {
@@ -86,6 +86,9 @@ export async function startReadlineServer(options: { gateAuthentication?: boolea
         const size = pendingSize ?? { cols: 80, rows: 24 };
         child = spawn('python3', ['-u', fileURLToPath(new URL('./readline-pty.py', import.meta.url)), root, String(size.cols), String(size.rows), options.prompt ?? READLINE_PROMPT], { stdio: ['pipe', 'pipe', 'pipe'] });
         children.add(child);
+        child.stdin.on('error', error => {
+          if (!closing && !item.closed) item.stderr.push(error.message);
+        });
         child.stderr.on('data', (data: Buffer) => item.stderr.push(data.toString()));
         channel.on('error', () => {});
         channel.on('data', (data: Buffer) => { item.input.push(Buffer.from(data)); send({ type: 'write', data: data.toString('base64') }); });
@@ -145,7 +148,7 @@ export async function startReadlineServer(options: { gateAuthentication?: boolea
         if (child.exitCode !== null || child.signalCode !== null) { resolve(); return; }
         const timer = setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); }, 3500);
         child.once('close', () => { clearTimeout(timer); resolve(); });
-        if (!child.stdin.destroyed) { child.stdin.write('{"type":"stop"}\n'); child.stdin.end(); }
+        if (child.stdin.writable) { child.stdin.write('{"type":"stop"}\n'); child.stdin.end(); }
       }));
       await Promise.all(exits);
       for (const client of clients) client.end();
