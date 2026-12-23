@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import type { Readable, Writable } from 'node:stream';
+import { ZmodemChannel, type ZmodemFiles } from './zmodem';
 import { StringDecoder } from 'node:string_decoder';
 import type { AppEvent, ConnectionInfo } from '../shared/types';
 
@@ -10,6 +11,7 @@ interface LocalShell {
   info: ConnectionInfo;
   child: ChildProcess;
   stdin: Writable;
+  zmodem?: ZmodemChannel;
   control?: Writable;
   tty?: string;
   pending: string;
@@ -116,7 +118,7 @@ function shellEnvironment(homeDir: string): NodeJS.ProcessEnv {
 export class LocalShellService {
   private readonly shells = new Map<string, LocalShell>();
   private readonly cwd: string;
-  constructor(private readonly emitEvent: (event: AppEvent) => void, options?: { cwd?: string }) {
+  constructor(private readonly emitEvent: (event: AppEvent) => void, private readonly options?: { cwd?: string; zmodem?: ZmodemFiles }) {
     this.cwd = options?.cwd || homedir();
   }
 
@@ -157,7 +159,10 @@ export class LocalShellService {
     };
     this.shells.set(entry.info.id, entry);
     const decoder = new StringDecoder('utf8');
-    stdout.on('data', (data: Buffer) => this.output(entry, decoder.write(data)));
+    const display = (data: Buffer) => this.output(entry, decoder.write(data));
+    if (this.options?.zmodem) {
+      entry.zmodem = new ZmodemChannel(stdout, stdin, this.options.zmodem, entry.info.name, display);
+    } else stdout.on('data', display);
     stderr.on('data', (data: Buffer) => this.output(entry, data.toString('utf8')));
     stdin.on('error', () => {});
     const markerTimeout = needsMarker ? setTimeout(() => this.flushPending(entry), 3000) : undefined;
@@ -169,14 +174,14 @@ export class LocalShellService {
   write(id: string, data: string): void {
     const entry = this.shells.get(id);
     if (!entry || entry.ended || entry.stdin.destroyed) return;
-    entry.stdin.write(data);
+    if (!entry.zmodem?.intercept(data)) entry.stdin.write(data);
   }
   writeBinary(id: string, data: unknown): void {
     // Same constraint as SSH: only xterm's classic mouse reports (ESC [ M + three bytes).
     if (typeof data !== 'string' || data.length !== 6 || !/^\x1b\[M[\x20-\xff][\x21-\xff]{2}$/.test(data)) return;
     const entry = this.shells.get(id);
     if (!entry || entry.ended || entry.stdin.destroyed) return;
-    entry.stdin.write(Buffer.from(data, 'latin1'));
+    if (!entry.zmodem?.intercept(data)) entry.stdin.write(Buffer.from(data, 'latin1'));
   }
   resize(id: string, cols: number, rows: number): void {
     const entry = this.shells.get(id);
@@ -242,6 +247,7 @@ export class LocalShellService {
   }
   private finish(entry: LocalShell, message?: string): void {
     if (entry.ended) return;
+    entry.zmodem?.close();
     if (message) this.output(entry, message);
     entry.ended = true;
     this.status(entry, 'disconnected');
