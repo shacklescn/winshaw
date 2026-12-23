@@ -92,3 +92,16 @@ test('remote file names are single safe display names', () => {
   assert.equal(transferName('..'), 'download.bin');
   assert.equal(transferName('evil\x1b[2J\n.txt'), 'evil_[2J_.txt');
 });
+
+test('cancelled rz drains late ZRPOS and split CAN runs while preserving the next shell prompt', async t => {
+  const { channel: z, input, text } = channel();
+  t.after(() => z.close());
+  input.write(createZrinit().encode());
+  await waitUntil(() => text().includes('传输已取消'), 'cancelled upload');
+  const cancel = '\x18'.repeat(10) + '\b'.repeat(10);
+  const trailer = '**\x18B0900000000a87c\r\x8a\x11' + cancel + '\r\nlrz: file removed.\r\n' + cancel + 'shell$ ';
+  for (const byte of Buffer.from(trailer, 'latin1')) input.write(Buffer.from([byte]));
+  await waitUntil(() => text().endsWith('shell$ '), 'return to prompt');
+  assert.match(text(), /lrz: file removed/);
+  assert.doesNotMatch(text(), /[\x18\x08�]|B0900/);
+});

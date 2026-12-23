@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -20,6 +20,9 @@ const uploadPath = path.join(profile, '上传 1.bin');
 const emptyPath = path.join(profile, empty);
 let app;
 try {
+  const folder = path.join(remote.root, 'var/lib/kubelet/pods', '0'.repeat(36), 'volumes/kubernetes.io~nfs/pv-data/files/saved/resource', 'a'.repeat(36), 'b'.repeat(36), '2024-06-20');
+  await mkdir(folder, { recursive: true });
+  await writeFile(path.join(folder, fileName), file);
   await writeFile(path.join(remote.root, fileName), file);
   await writeFile(path.join(remote.root, empty), '');
   await writeFile(uploadPath, file);
@@ -36,8 +39,11 @@ try {
       const filePath = paths.downloads.shift();
       return { canceled: !filePath, filePath };
     };
-    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: paths.uploads });
-  }, { downloads: [received, emptyPath, received], uploads: [uploadPath, emptyPath] });
+    dialog.showOpenDialog = async () => {
+      const filePaths = paths.uploads.shift() ?? [];
+      return { canceled: !filePaths.length, filePaths };
+    };
+  }, { downloads: [received, emptyPath, received], uploads: [[uploadPath, emptyPath], [], [uploadPath, emptyPath], [uploadPath]] });
   const page = await app.firstWindow();
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -47,8 +53,8 @@ try {
     window.winshaw.onEvent(event => {
       if (event.type !== 'terminal') return;
       window.fixtureLog += event.data;
-      if (window.cancelDownload && event.data.includes('下载 ')) {
-        window.cancelDownload = false;
+      if (window.cancelAction && event.data.includes('[ZMODEM] ' + window.cancelAction + ' ')) {
+        window.cancelAction = '';
         window.winshaw.terminalWrite(event.connectionId, '\x03');
       }
     });
@@ -73,7 +79,7 @@ try {
     return log();
   };
   await waitUntil(async () => (await log()).endsWith('remote$ '), 'bash ready');
-  const downloaded = await run(`"${sz}" "${remote.root}/${fileName}" *.bin`);
+  const downloaded = await run(`"${sz}" "${folder}/${fileName}" *.bin`);
   assert.match(downloaded, /下载完成/);
   assert.deepEqual(await readFile(received), file);
   assert.equal((await readFile(emptyPath)).length, 0);
@@ -83,7 +89,7 @@ try {
   assert.deepEqual(await readFile(path.join(remote.root, path.basename(uploadPath))), file);
   assert.equal((await readFile(path.join(remote.root, empty))).length, 0);
   await writeFile(received, 'preserve');
-  await page.evaluate(() => { window.cancelDownload = true; });
+  await page.evaluate(() => { window.cancelAction = '下载'; });
   const interrupted = await run(`"${sz}" "${fileName}"`);
   assert.match(interrupted, /取消/);
   assert.equal(await readFile(received, 'utf8'), 'preserve');
@@ -91,6 +97,13 @@ try {
   assert.ok(interrupted.length < 800, 'pending binary data must not reach the terminal after Ctrl+C');
   assert.match(await run(`"${sz}" "${fileName}"`), /取消/);
   assert.match(await run('echo $((123 + 456))'), /579/);
+  assert.match(await run(`"${rz}"`), /传输已取消/);
+  assert.match(await run(`"${rz}"`), /远端已跳过/);
+  await page.evaluate(() => { window.cancelAction = '上传'; });
+  const stopped = await run(`"${rz}" -y`);
+  assert.match(stopped, /传输已取消/);
+  assert.doesNotMatch(stopped, /[�\x18\x08]/);
+  assert.match(await run('echo $((111 + 666))'), /777/);
   assert.deepEqual(errors, []);
   console.log('PASS: real SSH PTY sz/rz, binary and empty files, Chinese names, multiple files, cancellation, shell recovery');
 } finally {

@@ -205,7 +205,7 @@ class Batch {
     const protocol = this.protocol;
     if (initial) {
       if (protocol instanceof Sender) {
-        this.uploads = await this.files.upload(this.session, this.signal);
+        this.uploads = [...await this.files.upload(this.session, this.signal)];
         this.signal.throwIfAborted();
         if (!this.uploads.length) throw new Error(CANCELLED);
         await this.nextUpload(protocol);
@@ -237,6 +237,8 @@ export class ZmodemChannel {
   private trailer = '';
   private closed = false;
   private draining?: NodeJS.Timeout;
+  private drainDeadline?: NodeJS.Timeout;
+  private drainFlush?: () => void;
   private tail = Buffer.alloc(0);
   constructor(
     private readonly source: Readable,
@@ -258,30 +260,41 @@ export class ZmodemChannel {
   close() {
     this.closed = true;
     clearTimeout(this.draining);
+    clearTimeout(this.drainDeadline);
     clearTimeout(this.flushTimer);
     if (this.pending.length) this.output(this.pending);
     this.pending = Buffer.alloc(0);
     this.batch?.stop();
   }
 
-  private drainCancelledDownload() {
-    // Discard in-flight data, including CAN/backspace runs split across SSH packets.
-    // Older sz may append an empty ZCRCE frame with a quoted CRC32 or a CRC16.
-    this.draining = setTimeout(() => {
-      this.draining = undefined;
+  private drainAfterCancel(downloading: boolean) {
+    // lrzsz may still send ZDATA or ZRPOS before returning CAN/backspace sequences.
+    // Keep a bounded tail while those sequences arrive across multiple SSH packets.
+    const flush = () => {
+      clearTimeout(this.draining);
+      clearTimeout(this.drainDeadline);
+      this.draining = this.drainDeadline = undefined;
+      this.drainFlush = undefined;
       const tail = this.tail;
       this.tail = Buffer.alloc(0);
-      const cancel = /\x18{5,}\x08*(?:\x18h(?:\xe7\x06k(?:\x18\xd1|\x91)|\xed\xae))?/.exec(tail.toString('latin1'));
-      const end = cancel ? cancel.index + cancel[0].length : tail.lastIndexOf(0x11) + 1;
-      if (end) this.consume(tail.subarray(end));
-    }, 150);
+      const marker = tail.indexOf(Buffer.alloc(5, 0x18));
+      const start = marker >= 0 ? marker : tail.lastIndexOf(0x11) + 1;
+      if (!start && marker < 0 && downloading) return;
+      // Older sz may append an empty ZCRCE frame with a quoted CRC32 or a CRC16.
+      const text = tail.subarray(start).toString('latin1')
+        .replace(/\x18{5,}\x08*(?:\x18h(?:\xe7\x06k(?:\x18\xd1|\x91)|\xed\xae))?/g, '');
+      if (text) this.consume(Buffer.from(text, 'latin1'));
+    };
+    this.drainDeadline = setTimeout(flush, 3000);
+    this.drainFlush = flush;
   }
 
   private consume(bytes: Buffer) {
     if (this.closed) return;
-    if (this.draining) {
+    if (this.drainFlush) {
       this.tail = Buffer.concat([this.tail, bytes]).subarray(-8192);
-      this.draining.refresh();
+      if (this.draining) this.draining.refresh();
+      else this.draining = setTimeout(this.drainFlush, 120);
       return;
     }
     if (this.batch) { void this.process(this.batch, bytes, false); return; }
@@ -310,7 +323,7 @@ export class ZmodemChannel {
     this.batch = new Batch(this.session, this.files, this.wire, report, (error, downloading) => {
       this.batch = undefined;
       if (error && !this.closed) {
-        if (downloading) this.drainCancelledDownload();
+        this.drainAfterCancel(!!downloading);
         if (this.wire.writable) this.wire.write(CANCEL);
         report(`\r\x1b[2K[ZMODEM] ${error}\r\n`);
       }
