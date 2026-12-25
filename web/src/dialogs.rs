@@ -209,6 +209,156 @@ impl Credential {
     }
 }
 
+// Informational alerts and confirmations share the credential sheet's layout.
+// Only a deliberate press of the affirmative button can grant trust.
+fn notice(ctx: &Context, prompt: Option<&V>, message: &str) -> Option<bool> {
+    let d = prompt.map(|v| &v["dialog"]).unwrap_or(&V::Null);
+    let confirm = prompt.is_some();
+    let warning = d["type"] == "warning";
+    let width = (ctx.screen_rect().width() - 48.).clamp(280., if confirm { 492. } else { 424. });
+    let title = d["title"].as_str().unwrap_or("winshaw 提示");
+    let ok = d["buttons"][1].as_str().unwrap_or(if d["upload"] == true {
+        "选择文件"
+    } else if confirm {
+        "确定"
+    } else {
+        "知道了"
+    });
+    let cancel = d["buttons"][0].as_str().unwrap_or("取消");
+    let detail = t(&d["detail"]);
+    let id = e::Id::new(("notice", prompt.map(|p| t(&p["id"]))));
+    let mut result = None;
+    let m = e::Modal::new(id)
+        .frame(
+            Frame::window(&ctx.style())
+                .inner_margin(0)
+                .corner_radius(13.),
+        )
+        .show(ctx, |ui| {
+            ui.set_width(width);
+            let dim = muted(ui);
+            let head = bar(ui, 73.);
+            let tile = xy(head.min, 22., 20., 38., 38.);
+            let accent = if warning {
+                Color::from_rgb(217, 115, 32)
+            } else {
+                tint(ui)
+            };
+            let icon = if warning {
+                ic::SHIELD_WARNING
+            } else if !detail.is_empty() {
+                ic::SHIELD_CHECK
+            } else {
+                ic::INFO
+            };
+            ui.painter()
+                .rect_filled(tile, 10., accent.gamma_multiply(0.12));
+            text(
+                ui,
+                tile.center(),
+                e::Align2::CENTER_CENTER,
+                icon,
+                22.,
+                accent,
+            );
+            text(
+                ui,
+                head.min + vec2(73., 39.),
+                e::Align2::LEFT_CENTER,
+                title,
+                16.,
+                ui.visuals().text_color(),
+            );
+            Frame::new()
+                .inner_margin(e::Margin {
+                    left: 22,
+                    right: 22,
+                    top: 0,
+                    bottom: 22,
+                })
+                .show(ui, |ui| {
+                    ui.set_width(width - 44.);
+                    ScrollArea::vertical()
+                        .max_height((ctx.screen_rect().height() - 210.).clamp(78., 340.))
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.add(
+                                e::Label::new(R::new(message).size(14.))
+                                    .wrap()
+                                    .selectable(true),
+                            );
+                            if !detail.is_empty() {
+                                ui.add_space(13.);
+                                Frame::new()
+                                    .inner_margin(12)
+                                    .corner_radius(7.)
+                                    .fill(chrome(ui.visuals().dark_mode))
+                                    .show(ui, |ui| {
+                                        ui.set_width(width - 68.);
+                                        ui.add(
+                                            e::Label::new(R::new(detail).color(dim).size(13.))
+                                                .wrap()
+                                                .selectable(true),
+                                        );
+                                    });
+                            }
+                        });
+                });
+            let foot = bar(ui, 64.);
+            ui.painter().rect_filled(
+                foot,
+                e::CornerRadius {
+                    sw: 13,
+                    se: 13,
+                    nw: 0,
+                    ne: 0,
+                },
+                chrome(ui.visuals().dark_mode),
+            );
+            rule(ui, foot.top(), foot.left(), width);
+            let w = if ok.chars().count() > 6 {
+                136.
+            } else if ok.chars().count() > 4 {
+                106.
+            } else {
+                80.
+            };
+            let x = width - w - 22.;
+            if confirm
+                && control(
+                    ui,
+                    xy(foot.min, x - 96., 15., 86., 34.),
+                    cancel,
+                    "Esc",
+                    Style::Outline,
+                    13.,
+                )
+                .clicked()
+            {
+                result = Some(false);
+            }
+            if ui
+                .place(
+                    xy(foot.min, x, 15., w, 34.),
+                    Button::new(R::new(ok).color(Color::WHITE).size(13.5))
+                        .stroke(Stroke::NONE)
+                        .fill(BLUE)
+                        .corner_radius(7.),
+                )
+                .clicked()
+            {
+                result = Some(true);
+            }
+        });
+    if m.should_close()
+        || ctx.input_mut(|i| i.consume_key(e::Modifiers::COMMAND, e::Key::W))
+        || (!confirm && ctx.input_mut(|i| i.consume_key(e::Modifiers::NONE, e::Key::Enter)))
+    {
+        return Some(false);
+    }
+    result
+}
+
 fn line(ui: &mut Ui, s: &mut V, k: &str, title: &str, private: bool) {
     ui.label(title);
     let mut value = t(&s[k]).to_owned();
@@ -300,29 +450,7 @@ impl App {
                 }
                 return;
             }
-            let mut result = None;
-            let response = e::Modal::new(e::Id::new(("confirm", t(&p["id"])))).show(ctx, |ui| {
-                ui.set_width(462.);
-                ui.heading(t(&d["title"]));
-                ui.strong(t(&d["message"]));
-                ui.add(e::Label::new(t(&d["detail"])).selectable(true));
-                ui.horizontal(|ui| {
-                    if ui.button("取消").clicked() {
-                        result = Some(false)
-                    }
-                    let ok = d["buttons"][1].as_str().unwrap_or(if d["upload"] == true {
-                        "选择文件"
-                    } else {
-                        "确定"
-                    });
-                    if primary(ui, ok) {
-                        result = Some(true)
-                    }
-                });
-            });
-            if response.should_close() {
-                result = Some(false)
-            }
+            let result = notice(ctx, Some(&p), t(&d["message"]));
             if let Some(ok) = result {
                 if ok && d["upload"] == true {
                     self.io.pick("send")
@@ -336,17 +464,8 @@ impl App {
             return;
         }
         if self.dialog.is_empty() {
-            if !self.alert.is_empty() {
-                let mut close = false;
-                let m = e::Modal::new("message".into()).show(ctx, |ui| {
-                    ui.set_width(400.);
-                    ui.heading("winshaw");
-                    ui.label(&self.alert);
-                    close = primary(ui, "知道了")
-                });
-                if close || m.should_close() {
-                    self.alert.clear()
-                }
+            if !self.alert.is_empty() && notice(ctx, None, &self.alert).is_some() {
+                self.alert.clear();
             }
             return;
         }

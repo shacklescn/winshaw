@@ -91,6 +91,17 @@ struct Inner {
     transfers: tokio::sync::Semaphore,
     ai: Mutex<Option<CancellationToken>>,
 }
+// A declined prompt is a normal user action, separate from network and
+// authentication errors. Keep its identity across anyhow context layers.
+#[derive(Debug)]
+struct PromptCancelled;
+impl std::fmt::Display for PromptCancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("操作已取消")
+    }
+}
+impl std::error::Error for PromptCancelled {}
+
 #[derive(Clone)]
 struct Client(Arc<Inner>);
 pub fn start(db: Shared) -> (mpsc::Sender<V>, mpsc::Receiver<V>) {
@@ -136,7 +147,7 @@ impl Client {
         let reply = tokio::time::timeout(Duration::from_secs(180), rx).await;
         self.0.pending.lock().await.remove(&id);
         let v = reply.context("确认超时")??;
-        ensure!(v["ok"] == true, "操作已取消");
+        ensure!(v["ok"] == true, PromptCancelled);
         Ok(v)
     }
     async fn dispatch(&self, a: V) -> Result<()> {
@@ -176,7 +187,15 @@ impl Client {
                     stop.cancel();
                     tabs.remove(&tab);
                     drop(tabs);
-                    c.send(json!({"event":"closed","tab":tab,"message":result.err().map(|e|format!("{e:#}")).unwrap_or_default()})).await;
+                    let (cancelled, message) = match result {
+                        Err(e) if e.is::<PromptCancelled>() => (true, String::new()),
+                        Err(e) => (false, format!("{e:#}")),
+                        Ok(()) => (false, String::new()),
+                    };
+                    c.send(
+                        json!({"event":"closed","tab":tab,"cancelled":cancelled,"message":message}),
+                    )
+                    .await;
                 });
             }
             "disconnect" => {

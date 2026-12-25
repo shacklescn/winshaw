@@ -55,15 +55,22 @@ async fn seed_ssh(tmp: &std::path::Path) -> Result<V> {
             .set_modified(std::time::SystemTime::now() - Duration::from_secs(age))?;
     }
     tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let config = server::Config {
+        let config = Arc::new(server::Config {
             keys: vec![host],
+            auth_rejection_time: Duration::from_millis(20),
             ..Default::default()
-        };
-        let session = server::run_stream(Arc::new(config), stream, ssh::Fixture::default())
-            .await
-            .unwrap();
-        let _ = session.await;
+        });
+        for _ in 0..4 {
+            let (stream, _) = listener.accept().await.unwrap();
+            let config = config.clone();
+            tokio::spawn(async move {
+                if let Ok(connection) =
+                    server::run_stream(config, stream, ssh::Fixture::default()).await
+                {
+                    let _ = connection.await;
+                }
+            });
+        }
     });
     Ok(
         json!({"id":"ssh-test","name":"开发服务器","username":"dev","host":"127.0.0.1","port":port,"auth":"password","remotePath":remote,"group":"开发测试","lastConnected":1}),
@@ -96,6 +103,17 @@ impl Browser {
             }
         }
         bail!("Chrome stopped")
+    }
+    async fn key(&mut self, key: &str, code: u32) -> Result<()> {
+        for action in ["keyDown", "keyUp"] {
+            self.call(
+                "Input.dispatchKeyEvent",
+                json!({"type":action,"key":key,"code":key,"windowsVirtualKeyCode":code}),
+            )
+            .await?;
+        }
+        sleep(Duration::from_millis(260)).await;
+        Ok(())
     }
     async fn click(&mut self, x: u32, y: u32) -> Result<()> {
         for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
@@ -295,16 +313,31 @@ async fn smoke() -> Result<()> {
         b.click(366, 337).await?;
         sleep(Duration::from_millis(400)).await;
         b.capture("ssh-prompt").await?;
+        // A cancellation must not leave a modal in front of either reconnect button.
+        b.call("Input.insertText", json!({"text":"discard-me"}))
+            .await?;
+        b.click(718, 502).await?;
+        b.capture("ssh-cancel").await?;
+        b.click(770, 476).await?;
+        sleep(Duration::from_millis(280)).await;
+        b.capture("ssh-retry").await?;
+        b.key("Escape", 27).await?;
+        b.capture("ssh-escape").await?;
+        b.click(433, 74).await?;
+        sleep(Duration::from_millis(260)).await;
+        b.call("Input.insertText", json!({"text":"fixture-invalid"}))
+            .await?;
+        b.key("Enter", 13).await?;
+        sleep(Duration::from_millis(350)).await;
+        b.capture("ssh-error").await?;
+        b.key("Escape", 27).await?;
+        b.click(431, 74).await?;
+        sleep(Duration::from_millis(300)).await;
+        b.capture("ssh-after-error").await?;
         b.call("Input.insertText", json!({"text":"test-only"}))
             .await?;
         b.capture("ssh-masked").await?;
-        for action in ["keyDown", "keyUp"] {
-            b.call(
-                "Input.dispatchKeyEvent",
-                json!({"type":action,"key":"Enter","code":"Enter","windowsVirtualKeyCode":13}),
-            )
-            .await?;
-        }
+        b.key("Enter", 13).await?;
         sleep(Duration::from_millis(500)).await;
         b.capture("ssh-connected").await?;
         let after: V = serde_json::from_slice(&fs::read(data.join("state.json"))?)?;

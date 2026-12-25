@@ -9,6 +9,7 @@ pub(super) struct Tab {
     pub parser: Parser,
     pub status: &'static str,
     pub modem: bool,
+    pub cancelled: bool,
     anchor: Option<(u16, u16)>,
     end: Option<(u16, u16)>,
     pub(super) log: VecDeque<u8>,
@@ -22,6 +23,7 @@ impl Tab {
             parser: Parser::new(32, 110, 4000),
             status: "连接中",
             modem: false,
+            cancelled: false,
             anchor: None,
             end: None,
             log: VecDeque::new(),
@@ -487,7 +489,9 @@ impl App {
         p.text(
             area.right_top() + vec2(-12., 16.5),
             e::Align2::RIGHT_CENTER,
-            if session.is_null() {
+            if tab.cancelled && !tab.log.is_empty() {
+                "已取消连接"
+            } else if session.is_null() {
                 "本地 · xterm-256color"
             } else {
                 "SSH2 · xterm-256color"
@@ -502,6 +506,59 @@ impl App {
                 Stroke::new(1., if active { BLUE } else { DIM }),
                 e::StrokeKind::Inside,
             );
+        }
+        // A cancelled reconnect must leave the previous terminal output usable.
+        if tab.cancelled && tab.log.is_empty() && inner.height() > 108. && inner.width() > 140. {
+            let center = inner.center() - vec2(0., 10.);
+            let compact = inner.height() < 190.;
+            if !compact {
+                let icon = center - vec2(0., 54.);
+                p.circle_filled(icon, 25., Color::from_rgb(53, 66, 74));
+                p.text(
+                    icon,
+                    e::Align2::CENTER_CENTER,
+                    ic::PLUGS,
+                    FontId::proportional(26.),
+                    Color::from_rgb(168, 196, 221),
+                );
+            }
+            p.text(
+                center - vec2(0., if compact { 15. } else { 5. }),
+                e::Align2::CENTER_CENTER,
+                "已取消连接",
+                FontId::proportional(17.),
+                fg,
+            );
+            let rect = Rect::from_center_size(
+                center + vec2(0., if compact { 24. } else { 40. }),
+                vec2(116., 34.),
+            );
+            let retry = ui
+                .interact(rect, ui.id().with(("retry-login", &id)), Sense::click())
+                .on_hover_cursor(e::CursorIcon::PointingHand);
+            p.rect(
+                rect,
+                7.,
+                if retry.hovered() {
+                    Color::from_rgb(57, 113, 222)
+                } else {
+                    BLUE
+                },
+                Stroke::new(1., Color::from_white_alpha(20)),
+                e::StrokeKind::Inside,
+            );
+            p.text(
+                rect.center(),
+                e::Align2::CENTER_CENTER,
+                format!("{}  重新连接", ic::ARROW_CLOCKWISE),
+                FontId::proportional(13.5),
+                Color::WHITE,
+            );
+            if enabled && retry.clicked() {
+                self.select(id);
+                self.reconnect();
+            }
+            return;
         }
         let arrows = self.state()["settings"]["terminalWheelSendsArrows"] == true;
         let mut input = String::new();

@@ -161,7 +161,9 @@ async fn ssh_auth_host_change_and_sftp() -> Result<()> {
             tx.send(json!({"op":"answer","id":d["id"],"ok":round!=2}))
                 .await?;
             if round == 2 {
-                event(&mut rx, "closed").await?;
+                let closed = event(&mut rx, "closed").await?;
+                assert_eq!(closed["cancelled"], true, "{closed}");
+                assert_eq!(closed["message"], "");
                 continue;
             }
         }
@@ -454,5 +456,52 @@ async fn unresponsive_sftp_remove_times_out_and_releases_the_queue() -> Result<(
     tx.send(json!({"op":"list","side":"local","path":tmp.path(),"seq":23}))
         .await?;
     assert_eq!(event(&mut rx, "list").await?["seq"], 23);
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancelled_password_is_distinct_from_a_failed_login() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let mut db = init(tmp.path())?;
+    db.apply(
+        "saveSession",
+        json!({"input":profile(listener.local_addr()?.port())}),
+    )?;
+    tokio::spawn(async move {
+        let host = key();
+        for _ in 0..2 {
+            let (stream, _) = listener.accept().await.unwrap();
+            let config = server::Config {
+                keys: vec![host.clone()],
+                auth_rejection_time: Duration::from_millis(20),
+                ..Default::default()
+            };
+            tokio::spawn(async move {
+                if let Ok(connection) =
+                    server::run_stream(Arc::new(config), stream, Fixture::default()).await
+                {
+                    let _ = connection.await;
+                }
+            });
+        }
+    });
+    let (tx, mut rx) = start(Arc::new(Mutex::new(db)));
+    for cancel in [true, false] {
+        tx.send(json!({"op":"connect","tab":"a","id":"test"}))
+            .await?;
+        if cancel {
+            let host = event(&mut rx, "prompt").await?;
+            tx.send(json!({"op":"answer","id":host["id"],"ok":true}))
+                .await?;
+        }
+        let prompt = event(&mut rx, "prompt").await?;
+        assert_eq!(prompt["dialog"]["password"], true);
+        tx.send(json!({"op":"answer","id":prompt["id"],"ok":!cancel,"value":"fixture-invalid"}))
+            .await?;
+        let closed = event(&mut rx, "closed").await?;
+        assert_eq!(closed["cancelled"], cancel, "{closed}");
+        assert_eq!(closed["message"] == "", cancel);
+    }
     Ok(())
 }

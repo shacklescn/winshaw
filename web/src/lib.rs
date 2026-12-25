@@ -337,6 +337,7 @@ impl App {
                         }
                     }
                     "ready" => {
+                        tab.cancelled = false;
                         tab.status = "已连接";
                         self.status = "已连接".into();
                         if self.file_view && self.active == tab.id {
@@ -346,15 +347,23 @@ impl App {
                     "closed" => {
                         tab.status = "已断开";
                         tab.modem = false;
-                        self.status = format!("已断开  {}", t(&v["message"]));
-                        tab.output(format!("\r\n\x1b[90m[{}]\x1b[0m\r\n", self.status).as_bytes());
+                        tab.cancelled = v["cancelled"] == true;
+                        if tab.cancelled {
+                            // Keep intentional cancellation out of both the log and error dialog.
+                            self.status = "已取消连接".into();
+                        } else {
+                            self.status = format!("已断开  {}", t(&v["message"]));
+                            tab.output(
+                                format!("\r\n\x1b[90m[{}]\x1b[0m\r\n", self.status).as_bytes(),
+                            );
+                            if !t(&v["message"]).is_empty() {
+                                self.alert = t(&v["message"]).to_owned();
+                            }
+                        }
                         if self.prompts.front().is_some_and(|p| p["tab"] == v["tab"]) {
                             self.credential = Default::default();
                         }
                         self.prompts.retain(|p| p["tab"] != v["tab"]);
-                        if !t(&v["message"]).is_empty() {
-                            self.alert = t(&v["message"]).into()
-                        }
                     }
                     _ => {
                         tab.modem = v["active"] == true;
@@ -487,6 +496,7 @@ impl App {
         if let Some(i) = self.current() {
             let tab = &mut self.tabs[i];
             let (rows, cols) = tab.parser.screen().size();
+            tab.cancelled = false;
             tab.status = "连接中";
             let msg = json!({"op":"connect","id":tab.session,"tab":tab.id,"rows":rows,"cols":cols});
             self.send(msg)

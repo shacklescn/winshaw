@@ -1,4 +1,4 @@
-# winshaw Web · 0.5.0-alpha.2
+# winshaw Web · 0.5.0-alpha.3
 
 此预览版在本地构建。Docker Hub 上的历史版本仍使用各自的启动方式。请在项目根目录操作。
 
@@ -43,8 +43,8 @@ docker compose logs --tail=40 winshaw
 
 ```sh
 docker buildx build --platform linux/amd64,linux/arm64 --provenance=false \
-  --load -t winshaw-web:0.5.0-alpha.2 .
-docker image ls --tree winshaw-web:0.5.0-alpha.2
+  --load -t winshaw-web:0.5.0-alpha.3 .
+docker image ls --tree winshaw-web:0.5.0-alpha.3
 ```
 
 需要支持多架构镜像的本地镜像存储以及可执行目标架构的构建器。单机只需当前架构时使用上面的 Compose 命令即可。
