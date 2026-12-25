@@ -66,8 +66,23 @@ async fn mutate(host: &Host, a: &V) -> AsyncResult<V> {
                 } else if host.call("stat", &l).await?["type"] == "directory" {
                     let entries = host.call("children", &l).await?;
                     stack.push((l, true));
+                    // Only descend after lstat. A non-directory is removed with
+                    // unlink, which cannot follow links or delete a directory.
+                    let mut leaves = Vec::new();
                     for child in list(&entries).iter().rev() {
-                        stack.push((child.clone(), false))
+                        mutable(child)?;
+                        if matches!(text(&child["type"]), "file" | "symlink" | "other") {
+                            leaves.push(child);
+                        } else {
+                            stack.push((child.clone(), false))
+                        }
+                    }
+                    // Limit outstanding requests even for very large trees.
+                    for chunk in leaves.chunks(6) {
+                        let pending = chunk.iter().map(|item| host.call("unlink", item));
+                        for result in futures_util::future::join_all(pending).await {
+                            result?;
+                        }
                     }
                 } else {
                     host.call("unlink", &l).await?;

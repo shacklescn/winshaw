@@ -1,4 +1,214 @@
 use super::*;
+
+#[derive(Default)]
+pub(super) struct Credential {
+    id: String,
+    value: String,
+    reveal: bool,
+}
+
+impl Credential {
+    fn show(&mut self, ctx: &Context, p: &V) -> Option<bool> {
+        let id = t(&p["id"]);
+        let new_prompt = self.id != id;
+        if new_prompt {
+            *self = Self {
+                id: id.to_string(),
+                ..Default::default()
+            };
+        }
+        let d = &p["dialog"];
+        let (title, label, hint, submit) = match t(&d["kind"]) {
+            "key" => ("解锁 SSH 私钥", "私钥口令", "请输入私钥口令", "解锁"),
+            "interactive" => ("SSH 交互认证", "验证信息", "请输入验证信息", "继续"),
+            _ => ("SSH 身份验证", "登录密码", "请输入登录密码", "连接"),
+        };
+        let mut result = None;
+        let w = (ctx.screen_rect().width() - 48.).clamp(280., 424.);
+        let modal = e::Modal::new(e::Id::new(("credential", id)))
+            .frame(
+                Frame::window(&ctx.style())
+                    .inner_margin(0)
+                    .corner_radius(13.),
+            )
+            .show(ctx, |ui| {
+                ui.set_width(w);
+                let ink = ui.visuals().text_color();
+                let dim = muted(ui);
+                let header = bar(ui, 80.);
+                let icon = xy(header.min, 22., 22., 40., 40.);
+                ui.painter()
+                    .rect_filled(icon, 11., ui.visuals().selection.bg_fill);
+                text(
+                    ui,
+                    icon.center(),
+                    e::Align2::CENTER_CENTER,
+                    if d["kind"] == "key" {
+                        ic::KEY
+                    } else {
+                        ic::LOCK_KEY
+                    },
+                    23.,
+                    tint(ui),
+                );
+                text(
+                    ui,
+                    header.min + vec2(75., 30.),
+                    e::Align2::LEFT_CENTER,
+                    title,
+                    16.,
+                    ink,
+                );
+                let account = t(&d["message"]);
+                let name = t(&d["title"]);
+                let subtitle = if name.is_empty() {
+                    account.to_owned()
+                } else {
+                    format!("{name}  ·  {account}")
+                };
+                let subtitle_rect = xy(header.min, 75., 40., w - 96., 23.);
+                ui.scope_builder(
+                    e::UiBuilder::new()
+                        .max_rect(subtitle_rect)
+                        .layout(e::Layout::left_to_right(Align::Center)),
+                    |ui| {
+                        ui.add(e::Label::new(R::new(&subtitle).size(12.5).color(dim)).truncate())
+                            .on_hover_text(subtitle);
+                    },
+                );
+                ui.advance_cursor_after_rect(header);
+                if d["kind"] == "interactive" && !t(&d["detail"]).trim().is_empty() {
+                    Frame::new()
+                        .inner_margin(e::Margin::symmetric(22, 5))
+                        .show(ui, |ui| {
+                            ui.set_width(w - 44.);
+                            ScrollArea::vertical().max_height(96.).show(ui, |ui| {
+                                ui.label(R::new(t(&d["detail"]).trim()).size(13.).color(dim));
+                            });
+                        });
+                }
+                let row = bar(ui, 94.);
+                text(
+                    ui,
+                    row.min + vec2(22., 12.),
+                    e::Align2::LEFT_CENTER,
+                    label,
+                    13.,
+                    ink,
+                );
+                let frame = xy(row.min, 22., 28., w - 44., 38.);
+                let editor_id = ui.id().with(("secret", id));
+                let focused = ui.memory(|m| m.has_focus(editor_id)) || new_prompt;
+                if focused {
+                    ui.painter()
+                        .rect_filled(frame.expand(3.), 9., tint(ui).gamma_multiply(0.14));
+                }
+                outline(
+                    ui,
+                    frame,
+                    ui.visuals().extreme_bg_color,
+                    if focused { tint(ui) } else { edge(ui) },
+                );
+                let r = ui.place(
+                    xy(frame.min, 11., 1., frame.width() - 51., 36.),
+                    TextEdit::singleline(&mut self.value)
+                        .id(editor_id)
+                        .password(!self.reveal)
+                        .frame(false)
+                        .vertical_align(Align::Center)
+                        .min_size(vec2(0., 36.))
+                        .margin(vec2(0., 0.))
+                        .font(e::FontId::proportional(14.))
+                        .hint_text(R::new(hint).size(13.).color(dim.gamma_multiply(0.8)))
+                        .desired_width(f32::INFINITY),
+                );
+                if new_prompt {
+                    r.request_focus();
+                }
+                let eye =
+                    e::Rect::from_center_size(frame.right_center() - vec2(20., 0.), vec2(30., 30.));
+                if control(
+                    ui,
+                    eye,
+                    if self.reveal { ic::EYE_SLASH } else { ic::EYE },
+                    if self.reveal {
+                        "隐藏输入"
+                    } else {
+                        "显示输入"
+                    },
+                    Style::Tool,
+                    18.,
+                )
+                .clicked()
+                {
+                    self.reveal = !self.reveal;
+                    r.request_focus();
+                }
+                let foot = bar(ui, 65.);
+                ui.painter().rect_filled(
+                    foot,
+                    e::CornerRadius {
+                        nw: 0,
+                        ne: 0,
+                        sw: 13,
+                        se: 13,
+                    },
+                    chrome(ui.visuals().dark_mode),
+                );
+                rule(ui, foot.top(), foot.left(), w);
+                text(
+                    ui,
+                    foot.left_center() + vec2(22., 0.),
+                    e::Align2::LEFT_CENTER,
+                    ic::SHIELD_CHECK,
+                    15.,
+                    dim,
+                );
+                text(
+                    ui,
+                    foot.left_center() + vec2(42., 0.),
+                    e::Align2::LEFT_CENTER,
+                    "仅本次使用",
+                    12.,
+                    dim,
+                );
+                if control(
+                    ui,
+                    xy(foot.min, w - 176., 15., 67., 34.),
+                    "取消",
+                    "Esc",
+                    Style::Outline,
+                    13.,
+                )
+                .clicked()
+                {
+                    result = Some(false);
+                }
+                if ui
+                    .place(
+                        xy(foot.min, w - 100., 15., 78., 34.),
+                        Button::new(R::new(submit).color(Color::WHITE).size(13.5))
+                            .fill(BLUE)
+                            .stroke(Stroke::NONE)
+                            .corner_radius(7.),
+                    )
+                    .clicked()
+                    || (!new_prompt
+                        && (r.has_focus() || r.lost_focus())
+                        && ui.input(|i| i.key_pressed(e::Key::Enter)))
+                {
+                    result = Some(true);
+                }
+            });
+        if modal.should_close()
+            || ctx.input_mut(|i| i.consume_key(e::Modifiers::COMMAND, e::Key::W))
+        {
+            return Some(false);
+        }
+        result
+    }
+}
+
 fn line(ui: &mut Ui, s: &mut V, k: &str, title: &str, private: bool) {
     ui.label(title);
     let mut value = t(&s[k]).to_owned();
@@ -78,23 +288,24 @@ impl App {
     pub(super) fn dialogs(&mut self, ctx: &Context) {
         if let Some(p) = self.prompts.front().cloned() {
             let d = &p["dialog"];
+            if d["password"] == true {
+                if let Some(ok) = self.credential.show(ctx, &p) {
+                    let mut msg = json!({"op":"answer","id":p["id"],"ok":ok});
+                    if ok {
+                        msg["value"] = std::mem::take(&mut self.credential.value).into();
+                    }
+                    self.credential = Default::default();
+                    self.prompts.pop_front();
+                    self.send(msg)
+                }
+                return;
+            }
             let mut result = None;
             let response = e::Modal::new(e::Id::new(("confirm", t(&p["id"])))).show(ctx, |ui| {
                 ui.set_width(462.);
                 ui.heading(t(&d["title"]));
                 ui.strong(t(&d["message"]));
                 ui.add(e::Label::new(t(&d["detail"])).selectable(true));
-                if d["password"] == true {
-                    let r = ui.add(
-                        TextEdit::singleline(&mut self.answer)
-                            .password(true)
-                            .desired_width(f32::INFINITY),
-                    );
-                    r.request_focus();
-                    if ui.input(|i| i.key_pressed(e::Key::Enter)) {
-                        result = Some(true)
-                    }
-                }
                 ui.horizontal(|ui| {
                     if ui.button("取消").clicked() {
                         result = Some(false)
@@ -118,8 +329,7 @@ impl App {
                 } else if ok && d["upload"] == false && !self.web {
                     self.io.pick("receive")
                 } else {
-                    self.send(json!({"op":"answer","id":p["id"],"ok":ok,"value":self.answer}));
-                    self.answer.clear();
+                    self.send(json!({"op":"answer","id":p["id"],"ok":ok}));
                     self.prompts.pop_front();
                 }
             }
@@ -251,13 +461,18 @@ impl App {
                         let label = match name.as_str() {
                             "导出会话" => "导出…",
                             "导入会话" | "导入密钥" => "导入",
+                            "确认操作" if self.form["op"] == "remove" => "永久删除",
                             "确认操作" => "确定",
                             "传输确认" => "开始传输",
                             "新建会话" | "编辑会话" => "保存并连接",
                             _ => "保存",
                         };
                         let button = Button::new(R::new(label).color(Color::WHITE).size(13.5))
-                            .fill(BLUE)
+                            .fill(if label == "永久删除" {
+                                Color::from_rgb(208, 58, 51)
+                            } else {
+                                BLUE
+                            })
                             .corner_radius(6.);
                         if ui
                             .place(xy(foot.min, width - 114., 13., 94., 34.), button)
@@ -321,6 +536,25 @@ impl App {
                 };
                 ui.label(op);
                 ui.strong(t(&self.form["name"]));
+                if self.form["op"] == "remove" {
+                    let location = if self.form["side"] == "remote" {
+                        format!("远端 · {}", self.title())
+                    } else if self.web {
+                        "容器".into()
+                    } else {
+                        "此 Mac".into()
+                    };
+                    ui.label(
+                        R::new(format!("{location}   {}", t(&self.form["path"])))
+                            .color(muted(ui))
+                            .size(12.),
+                    );
+                    ui.label(
+                        R::new("操作无法撤销。可在传输队列中停止后续删除。")
+                            .color(Color::from_rgb(220, 76, 68))
+                            .size(12.),
+                    );
+                }
             }
             "导入会话" => {
                 choices(
@@ -925,6 +1159,11 @@ impl App {
                 json!({"op":"exportSessions","selection":{"groups":groups,"sessionIds":ids,"omitUnselectedJumpLinks":a["omit"]==true}})
             }
             "确认操作" => {
+                if a["op"] == "remove" {
+                    self.dismiss();
+                    self.send(a);
+                    return;
+                }
                 if a["op"] == "exportKey" {
                     self.dismiss()
                 }

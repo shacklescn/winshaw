@@ -1,4 +1,16 @@
 use super::*;
+struct Sort {
+    column: usize,
+    reverse: bool,
+}
+impl Default for Sort {
+    fn default() -> Self {
+        Self {
+            column: 2,
+            reverse: true,
+        }
+    }
+}
 #[derive(Default)]
 pub(super) struct Pane {
     pub path: String,
@@ -7,12 +19,69 @@ pub(super) struct Pane {
     selected: HashSet<String>,
     filter: String,
     history: Vec<String>,
-    sort: usize,
-    reverse: bool,
+    sort: Sort,
+    last_received: String,
+    scroll_top: bool,
 }
 impl Pane {
+    fn sort_items(&mut self) {
+        let column = self.sort.column;
+        let reverse = self.sort.reverse;
+        let name = |v: &V| t(&v["name"]).to_lowercase();
+        if column == 0 {
+            self.items.sort_by_cached_key(name);
+            if reverse {
+                self.items.reverse()
+            }
+        } else {
+            let k = ["name", "size", "mtime", "mode"][column];
+            self.items.sort_by_cached_key(|v| {
+                let n = v[k].as_u64();
+                let value = n.unwrap_or_default();
+                (
+                    n.is_none(),
+                    if reverse { !value } else { value },
+                    column == 2 && t(&v["path"]) != self.last_received,
+                    name(v),
+                )
+            });
+        }
+    }
+    fn sort_by(&mut self, k: usize) {
+        self.sort.reverse = if self.sort.column == k {
+            !self.sort.reverse
+        } else {
+            k == 2
+        };
+        self.sort.column = k;
+        self.sort_items();
+        self.scroll_top = true;
+    }
+    fn received(&mut self, target: &V) {
+        if self.path != t(&target["dir"]) {
+            return;
+        }
+        self.last_received = t(&target["path"]).to_owned();
+        self.sort = Sort::default();
+        if !self
+            .last_received
+            .rsplit('/')
+            .next()
+            .unwrap_or_default()
+            .to_lowercase()
+            .contains(&self.filter.to_lowercase())
+        {
+            self.filter.clear();
+        }
+        self.scroll_top = true;
+    }
     pub fn update(&mut self, v: &V) {
         self.items = list(&v["items"]).to_vec();
+        if self.history.last().is_none_or(|s| s != t(&v["path"])) {
+            self.last_received.clear();
+            self.scroll_top = true;
+        }
+        self.sort_items();
         self.path = t(&v["path"]).into();
         if self.history.last() != Some(&self.path) {
             self.history.push(self.path.clone())
@@ -60,6 +129,15 @@ impl App {
         self.seq += 1;
         self.panes[i].seq = self.seq;
         self.send(json!({"op":"list","side":side(i),"tab":self.active,"path":self.panes[i].path,"seq":self.seq}));
+    }
+    pub(super) fn arrival(&mut self, v: &V) {
+        let dest = &v["arrival"];
+        if dest.is_object() {
+            let remote = dest["side"] == "remote";
+            if !remote || dest["tab"] == self.active {
+                self.panes[usize::from(remote)].received(dest)
+            }
+        }
     }
     pub(super) fn refresh_all(&mut self) {
         self.refresh(0);
@@ -226,7 +304,13 @@ impl App {
                     .show(ui, |ui| {
                         for j in &self.jobs {
                             ui.horizontal(|ui| {
-                                if j["done"] != true {
+                                if j["done"] != true && j["kind"] == "remove" {
+                                    if ui.button("停止删除").clicked() {
+                                        self.io.send(
+                                            json!({"op":"control","id":j["id"],"action":"cancel"}),
+                                        );
+                                    }
+                                } else if j["done"] != true {
                                     for (op, label) in
                                         [("pause", "暂停"), ("run", "继续"), ("cancel", "取消")]
                                     {
@@ -248,7 +332,14 @@ impl App {
                                 {
                                     self.io.send(j["retry"].clone())
                                 }
-                                ui.label(t(&j["message"]));
+                                let msg = t(&j["message"]);
+                                let ink = if j["success"] == false {
+                                    Color::from_rgb(217, 84, 64)
+                                } else {
+                                    ui.visuals().text_color()
+                                };
+                                ui.add(e::Label::new(R::new(msg).color(ink)).truncate())
+                                    .on_hover_text(msg);
                                 ui.add(e::Label::new(t(&j["source"])).truncate());
                             });
                         }
@@ -528,20 +619,22 @@ impl App {
         }
         let header = bar(ui, 31.);
         let mode = w >= 495.;
-        let reserve = if mode { 220. } else { 169. };
+        let wide = w >= 455.;
+        let extra = if wide { 36. } else { 0. };
+        let reserve = (if mode { 220. } else { 169. }) + extra;
         for (k, title, x, width) in [
             (0, "名称", 9., 65.),
-            (1, "大小", w - 164., 58.),
-            (2, "修改日期", w - 93., 88.),
-            (3, "权限", w - 218., 50.),
+            (1, "大小", w - 164. - extra, 58.),
+            (2, "修改日期", w - 93. - extra, 88. + extra),
+            (3, "权限", w - 218. - extra, 50.),
         ] {
             if k == 3 && !mode {
                 continue;
             }
             let rect = xy(header.min, x, 2., width, 26.);
             let resp = ui.interact(rect, ui.id().with(("sort", k)), e::Sense::click());
-            let arrow = if pane.sort == k {
-                if pane.reverse {
+            let arrow = if pane.sort.column == k {
+                if pane.sort.reverse {
                     " ↓"
                 } else {
                     " ↑"
@@ -566,8 +659,7 @@ impl App {
                 dim,
             );
             if resp.clicked() {
-                pane.reverse = pane.sort == k && !pane.reverse;
-                pane.sort = k;
+                pane.sort_by(k);
             }
         }
         rule(ui, header.bottom(), o.x, w);
@@ -593,7 +685,7 @@ impl App {
             return;
         }
         let q = pane.filter.to_lowercase();
-        let mut rows: Vec<_> = pane
+        let rows: Vec<_> = pane
             .items
             .iter()
             .filter(|m| {
@@ -601,13 +693,6 @@ impl App {
                 (hidden || !name.starts_with('.')) && name.to_lowercase().contains(&q)
             })
             .collect();
-        if pane.sort != 0 {
-            let k = ["name", "size", "mtime", "mode"][pane.sort];
-            rows.sort_by_key(|m| m[k].as_u64());
-        }
-        if pane.reverse {
-            rows.reverse()
-        }
         let rect = ui.available_rect_before_wrap();
         let area = ui.interact(rect, ui.id().with("drop"), e::Sense::hover());
         if rows.is_empty() {
@@ -634,127 +719,136 @@ impl App {
                 dim,
             );
         }
-        ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show_rows(ui, 34., rows.len(), |ui, range| {
-                for n in range {
-                    let m = rows[n];
-                    let path = t(&m["path"]);
-                    let dir = m["type"] == "directory";
-                    let (rect, r) = ui.allocate_exact_size(
-                        vec2(ui.available_width(), 34.),
-                        e::Sense::click_and_drag(),
-                    );
-                    let p = ui.painter_at(rect);
-                    if pane.selected.contains(path) || r.hovered() {
-                        p.rect_filled(rect, 4., ui.visuals().selection.bg_fill);
-                    }
-                    let pt = rect.left_center();
-                    p.text(
-                        pt + vec2(12., 0.),
-                        e::Align2::LEFT_CENTER,
-                        if dir { ic::FOLDER } else { ic::FILE },
-                        e::FontId::proportional(17.),
-                        if dir { tint(ui) } else { dim },
-                    );
-                    let name_rect = rect.shrink2(vec2(0., 0.)).intersect(e::Rect::from_min_max(
-                        rect.min,
-                        rect.right_bottom() - vec2(reserve, 0.),
-                    ));
-                    ui.painter_at(name_rect).text(
-                        pt + vec2(36., 0.),
-                        e::Align2::LEFT_CENTER,
-                        t(&m["name"]),
-                        e::FontId::proportional(13.),
-                        ui.visuals().text_color(),
-                    );
-                    let date = m["mtime"]
-                        .as_i64()
-                        .and_then(chrono::DateTime::from_timestamp_millis)
-                        .map(|d| d.format("%Y-%m-%d").to_string())
-                        .unwrap_or_else(|| "—".to_string());
-                    let file_size = if dir {
-                        "—".to_string()
-                    } else {
-                        size(m["size"].as_u64().unwrap_or_default())
-                    };
+        let mut scroll = ScrollArea::vertical().auto_shrink([false, false]);
+        if std::mem::take(&mut pane.scroll_top) {
+            scroll = scroll.vertical_scroll_offset(0.);
+        }
+        scroll.show_rows(ui, 34., rows.len(), |ui, range| {
+            for n in range {
+                let m = rows[n];
+                let path = t(&m["path"]);
+                let dir = m["type"] == "directory";
+                let (rect, r) = ui.allocate_exact_size(
+                    vec2(ui.available_width(), 34.),
+                    e::Sense::click_and_drag(),
+                );
+                let p = ui.painter_at(rect);
+                if pane.selected.contains(path) || r.hovered() {
+                    p.rect_filled(rect, 4., ui.visuals().selection.bg_fill);
+                }
+                let pt = rect.left_center();
+                p.text(
+                    pt + vec2(12., 0.),
+                    e::Align2::LEFT_CENTER,
+                    if dir { ic::FOLDER } else { ic::FILE },
+                    e::FontId::proportional(17.),
+                    if dir { tint(ui) } else { dim },
+                );
+                let name_rect = rect.shrink2(vec2(0., 0.)).intersect(e::Rect::from_min_max(
+                    rect.min,
+                    rect.right_bottom() - vec2(reserve, 0.),
+                ));
+                ui.painter_at(name_rect).text(
+                    pt + vec2(36., 0.),
+                    e::Align2::LEFT_CENTER,
+                    t(&m["name"]),
+                    e::FontId::proportional(13.),
+                    ui.visuals().text_color(),
+                );
+                let date = m["mtime"]
+                    .as_i64()
+                    .and_then(chrono::DateTime::from_timestamp_millis)
+                    .map(|d| {
+                        d.with_timezone(&chrono::Local)
+                            .format(if wide {
+                                "%Y-%m-%d %H:%M"
+                            } else {
+                                "%m-%d %H:%M"
+                            })
+                            .to_string()
+                    })
+                    .unwrap_or_else(|| "—".to_string());
+                let file_size = if dir {
+                    "—".to_string()
+                } else {
+                    size(m["size"].as_u64().unwrap_or_default())
+                };
+                text(
+                    ui,
+                    pt + vec2(w - 135. - extra, 0.),
+                    e::Align2::CENTER_CENTER,
+                    &file_size,
+                    12.,
+                    dim,
+                );
+                text(
+                    ui,
+                    pt + vec2(w - 49. - extra / 2., 0.),
+                    e::Align2::CENTER_CENTER,
+                    &date,
+                    11.8,
+                    dim,
+                );
+                if mode {
                     text(
                         ui,
-                        pt + vec2(w - 135., 0.),
+                        pt + vec2(w - 193. - extra, 0.),
                         e::Align2::CENTER_CENTER,
-                        &file_size,
+                        &format!("{:03o}", m["mode"].as_u64().unwrap_or_default()),
                         12.,
                         dim,
-                    );
-                    text(
-                        ui,
-                        pt + vec2(w - 49., 0.),
-                        e::Align2::CENTER_CENTER,
-                        &date,
-                        11.8,
-                        dim,
-                    );
-                    if mode {
-                        text(
-                            ui,
-                            pt + vec2(w - 193., 0.),
-                            e::Align2::CENTER_CENTER,
-                            &format!("{:03o}", m["mode"].as_u64().unwrap_or_default()),
-                            12.,
-                            dim,
-                        )
+                    )
+                }
+                if r.double_clicked() {
+                    if dir || m["type"] == "symlink" {
+                        go = Some(path.to_owned())
+                    } else {
+                        action = "read";
+                        target = m.clone()
                     }
-                    if r.double_clicked() {
-                        if dir || m["type"] == "symlink" {
-                            go = Some(path.to_owned())
-                        } else {
-                            action = "read";
-                            target = m.clone()
-                        }
-                    } else if r.clicked() {
-                        let multi = ui.input(|i| {
-                            i.modifiers.command || i.modifiers.ctrl || i.modifiers.shift
-                        });
-                        if !multi {
-                            pane.selected.clear()
-                        }
-                        if !pane.selected.remove(path) {
-                            pane.selected.insert(path.into());
-                        }
+                } else if r.clicked() {
+                    let multi =
+                        ui.input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.shift);
+                    if !multi {
+                        pane.selected.clear()
                     }
-                    if r.drag_started() {
-                        if !pane.selected.contains(path) {
-                            pane.selected.clear();
-                            pane.selected.insert(path.into());
-                        }
-                        r.dnd_set_drag_payload(Payload {
-                            side: i,
-                            seq: pane.seq,
-                            items: rows
-                                .iter()
-                                .copied()
-                                .filter(|v| pane.selected.contains(t(&v["path"])))
-                                .cloned()
-                                .collect(),
-                        });
+                    if !pane.selected.remove(path) {
+                        pane.selected.insert(path.into());
                     }
-                    r.on_hover_text(path).context_menu(|ui| {
-                        for (op, label) in [
-                            ("copy", if remote { "下载" } else { "上传" }),
-                            ("read", "编辑文本"),
-                            ("rename", "重命名"),
-                            ("chmod", "修改权限"),
-                            ("remove", "删除"),
-                        ] {
-                            if ui.button(label).clicked() {
-                                action = op;
-                                target = m.clone();
-                                ui.close()
-                            }
-                        }
+                }
+                if r.drag_started() {
+                    if !pane.selected.contains(path) {
+                        pane.selected.clear();
+                        pane.selected.insert(path.into());
+                    }
+                    r.dnd_set_drag_payload(Payload {
+                        side: i,
+                        seq: pane.seq,
+                        items: rows
+                            .iter()
+                            .copied()
+                            .filter(|v| pane.selected.contains(t(&v["path"])))
+                            .cloned()
+                            .collect(),
                     });
                 }
-            });
+                r.on_hover_text(path).context_menu(|ui| {
+                    for (op, label) in [
+                        ("copy", if remote { "下载" } else { "上传" }),
+                        ("read", "编辑文本"),
+                        ("rename", "重命名"),
+                        ("chmod", "修改权限"),
+                        ("remove", "删除"),
+                    ] {
+                        if ui.button(label).clicked() {
+                            action = op;
+                            target = m.clone();
+                            ui.close()
+                        }
+                    }
+                });
+            }
+        });
         if area
             .dnd_hover_payload::<Payload>()
             .is_some_and(|p| p.side != i)
@@ -820,5 +914,54 @@ impl App {
                 msg,
             ),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn both_panes_mix_types_by_newest_modification() {
+        for side in ["remote", "local"] {
+            let mut pane = Pane::default();
+            pane.update(&json!({"path":"/demo","side":side,"items":[
+                {"name":"a","type":"directory","mtime":1000},
+                {"name":"b","type":"directory","mtime":2000},
+                {"name":"c","type":"file","mtime":3000},
+                {"name":"d","type":"file","mtime":1500},
+                {"name":"e","type":"directory","mtime":null}
+            ]}));
+            let names: Vec<_> = pane.items.iter().map(|m| t(&m["name"])).collect();
+            assert_eq!(names, ["c", "b", "d", "a", "e"]);
+        }
+    }
+
+    #[test]
+    fn completed_transfer_reveals_matching_destination_and_wins_timestamp_ties() {
+        let mut pane = Pane::default();
+        let listing = json!({"path":"/demo","items":[
+            {"name":"b","path":"/demo/b","mtime":1000,"type":"directory"},
+            {"name":"a","path":"/demo/a","mtime":1000,"type":"file"},
+            {"name":"z","path":"/demo/z","mtime":1000,"type":"file"}
+        ]});
+        pane.update(&listing);
+        pane.sort_by(0);
+        pane.filter = "a".into();
+        pane.scroll_top = false;
+        pane.received(&json!({"dir":"/other","path":"/other/z"}));
+        assert!(!pane.scroll_top);
+        assert_eq!(pane.filter, "a");
+        assert_eq!(pane.sort.column, 0);
+        pane.received(&json!({"dir":"/demo","path":"/demo/z"}));
+        pane.update(&listing);
+        assert!(pane.scroll_top);
+        assert_eq!(pane.filter, "");
+        assert_eq!(pane.items[0]["name"], "z");
+        assert_eq!(pane.sort.column, 2);
+        assert!(pane.sort.reverse);
+        pane.sort_by(0);
+        assert_eq!(pane.items[0]["name"], "a");
+        pane.sort_by(2);
+        assert_eq!(pane.items[0]["name"], "z");
     }
 }

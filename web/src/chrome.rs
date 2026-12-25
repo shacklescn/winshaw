@@ -1408,9 +1408,12 @@ impl App {
                     11.,
                     dim,
                 );
-                let desc = self
+                let deleting = self
                     .jobs
-                    .first()
+                    .iter()
+                    .find(|j| j["kind"] == "remove" && j["done"] != true);
+                let desc = deleting
+                    .or(self.jobs.first())
                     .map(|j| t(&j["message"]))
                     .unwrap_or("暂无传输任务");
                 ui.painter_at(r.shrink2(vec2(121., 0.))).text(
@@ -1432,8 +1435,25 @@ impl App {
                     12.,
                     dim,
                 );
+                let mut toggle = r;
+                if let Some(j) = deleting {
+                    toggle.max.x -= 119.;
+                    if control(
+                        ui,
+                        xy(r.min, r.width() - 116., 5., 82., 27.),
+                        "停止删除",
+                        "已删除的项目无法恢复",
+                        Style::Outline,
+                        12.,
+                    )
+                    .clicked()
+                    {
+                        self.io
+                            .send(json!({"op":"control","id":j["id"],"action":"cancel"}));
+                    }
+                }
                 if ui
-                    .interact(r, "transfer-toggle".into(), Sense::click())
+                    .interact(toggle, "transfer-toggle".into(), Sense::click())
                     .clicked()
                 {
                     self.show_jobs = !self.show_jobs

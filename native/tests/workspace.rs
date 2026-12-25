@@ -1,12 +1,14 @@
 use anyhow::{bail, Context, Result};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use russh::{
-    keys::{Algorithm, PrivateKey, PublicKey},
-    server::{self, Auth, Msg, Session},
-    Channel, ChannelId, Pty,
+    keys::{Algorithm, PrivateKey},
+    server,
 };
+#[path = "support/ssh.rs"]
+mod ssh;
 use serde_json::{json, Value as V};
-use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
+use ssh::Fixture;
+use std::{path::Path, sync::Arc, time::Duration};
 use tokio::{
     net::TcpListener,
     sync::{mpsc, Mutex},
@@ -103,86 +105,6 @@ async fn local_pty_resize_and_file_edit() -> Result<()> {
     Ok(())
 }
 
-#[derive(Default)]
-struct Fixture {
-    channels: HashMap<ChannelId, Channel<Msg>>,
-}
-impl server::Handler for Fixture {
-    type Error = anyhow::Error;
-    async fn auth_password(&mut self, u: &str, p: &str) -> Result<Auth> {
-        Ok(if u == "dev" && p == "test-only" {
-            Auth::Accept
-        } else {
-            Auth::reject()
-        })
-    }
-    async fn auth_publickey(&mut self, u: &str, _: &PublicKey) -> Result<Auth> {
-        Ok(if u == "dev" {
-            Auth::Accept
-        } else {
-            Auth::reject()
-        })
-    }
-    async fn channel_open_session(&mut self, ch: Channel<Msg>, _: &mut Session) -> Result<bool> {
-        self.channels.insert(ch.id(), ch);
-        Ok(true)
-    }
-    async fn pty_request(
-        &mut self,
-        id: ChannelId,
-        _: &str,
-        _: u32,
-        _: u32,
-        _: u32,
-        _: u32,
-        _: &[(Pty, u32)],
-        s: &mut Session,
-    ) -> Result<()> {
-        s.channel_success(id)?;
-        Ok(())
-    }
-    async fn shell_request(&mut self, id: ChannelId, s: &mut Session) -> Result<()> {
-        s.channel_success(id)?;
-        s.data(id, "SSH ok")?;
-        Ok(())
-    }
-    async fn exec_request(&mut self, id: ChannelId, _: &[u8], s: &mut Session) -> Result<()> {
-        s.channel_success(id)?;
-        s.data(id, "Linux\nID=ubuntu\n")?;
-        s.eof(id)?;
-        s.close(id)?;
-        Ok(())
-    }
-    async fn subsystem_request(
-        &mut self,
-        id: ChannelId,
-        name: &str,
-        s: &mut Session,
-    ) -> Result<()> {
-        assert_eq!(name, "sftp");
-        let ch = self.channels.remove(&id).unwrap();
-        s.channel_success(id)?;
-        tokio::spawn(async move {
-            use std::process::Stdio;
-            let exe = if cfg!(target_os = "macos") {
-                "/usr/libexec/sftp-server"
-            } else {
-                "/usr/lib/openssh/sftp-server"
-            };
-            let mut p = tokio::process::Command::new(exe)
-                .kill_on_drop(true)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .spawn()
-                .unwrap();
-            let (mut r, mut w) = tokio::io::split(ch.into_stream());
-            let mut input = p.stdin.take().unwrap();
-            let mut out = p.stdout.take().unwrap();
-            tokio::select! {_=tokio::io::copy(&mut r,&mut input)=>{},_=tokio::io::copy(&mut out,&mut w)=>{}}
-        });
-        Ok(())
-    }
-}
 #[tokio::test]
 async fn ssh_auth_host_change_and_sftp() -> Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -274,6 +196,9 @@ async fn ssh_auth_host_change_and_sftp() -> Result<()> {
                     let job = event(&mut rx, "progress").await?;
                     if job["done"] == true {
                         assert!(job["message"].as_str().unwrap().contains("完成"), "{job}");
+                        assert_eq!(job["arrival"]["dir"], json!(dest));
+                        assert_eq!(job["arrival"]["path"], json!(dest.join("示例.bin")));
+                        assert_ne!(job["arrival"]["side"], side);
                         break;
                     }
                 }
@@ -375,5 +300,159 @@ async fn selective_export_keeps_groups_and_excludes_private_material() -> Result
         json!({"format":"json","text":exported.to_string()}),
     )?;
     assert_eq!(imported["state"]["sessions"].as_array().unwrap().len(), 3);
+    Ok(())
+}
+
+async fn delete_event(rx: &mut mpsc::Receiver<V>, done: bool) -> Result<V> {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let m = rx.recv().await.context("client stopped")?;
+            if m["event"] == "progress" && m["kind"] == "remove" && (m["done"] == true) == done {
+                return Ok(m);
+            }
+            if matches!(m["event"].as_str(), Some("error" | "closed" | "refresh")) {
+                bail!("untracked deletion: {m}")
+            }
+        }
+    })
+    .await?
+}
+
+#[tokio::test]
+async fn remote_directory_removal_reports_completion_and_handles_links() -> Result<()> {
+    use std::{
+        fs,
+        os::unix::{fs::symlink, net::UnixListener},
+    };
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().join("待删除");
+    let nested = root.join("子 目录");
+    fs::create_dir_all(&nested)?;
+    let keep = tmp.path().join("保留");
+    fs::create_dir(&keep)?;
+    fs::write(keep.join("important"), b"safe")?;
+    for i in 0..80 {
+        fs::write(nested.join(i.to_string()), b"data")?;
+    }
+    symlink(&keep, nested.join("link"))?;
+    symlink(&root, root.join("loop"))?;
+    let _sock = UnixListener::bind(root.join("socket"))?;
+    let (tx, mut rx) = deletion_client(tmp.path(), false).await?;
+    let request = json!({"op":"remove","path":root,"side":"remote","tab":"del","request":"form"});
+    tx.send(request.clone()).await?;
+    let started = delete_event(&mut rx, false).await?;
+    let finished = delete_event(&mut rx, true).await?;
+    assert_eq!(started["id"], finished["id"]);
+    assert_eq!(finished["removed"], 85, "{finished}");
+    assert_eq!(finished["success"], true);
+    assert!(!root.exists());
+    assert_eq!(fs::read(keep.join("important"))?, b"safe");
+    tx.send(request.clone()).await?;
+    assert_eq!(delete_event(&mut rx, true).await?["success"], false);
+    tx.send(json!({"op":"list","path":keep,"side":"remote","tab":"del","seq":8}))
+        .await?;
+    assert_eq!(
+        event(&mut rx, "list").await?["items"][0]["name"],
+        "important"
+    );
+    Ok(())
+}
+
+async fn deletion_client(path: &Path, stall: bool) -> Result<(mpsc::Sender<V>, mpsc::Receiver<V>)> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let mut db = init(path)?;
+    db.apply(
+        "saveSession",
+        json!({"input":profile(listener.local_addr()?.port())}),
+    )?;
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let config = server::Config {
+            keys: vec![key()],
+            ..Default::default()
+        };
+        let mut fixture = Fixture::default();
+        fixture.stall_sftp = stall;
+        let session = server::run_stream(Arc::new(config), stream, fixture)
+            .await
+            .unwrap();
+        let _ = session.await;
+    });
+    let (tx, mut rx) = start(Arc::new(Mutex::new(db)));
+    tx.send(json!({"op":"connect","tab":"del","id":"test"}))
+        .await?;
+    let trust = event(&mut rx, "prompt").await?;
+    tx.send(json!({"op":"answer","id":trust["id"],"ok":true}))
+        .await?;
+    let prompt = event(&mut rx, "prompt").await?;
+    assert_eq!(prompt["dialog"]["password"], true);
+    tx.send(json!({"op":"answer","id":prompt["id"],"ok":true,"value":"test-only"}))
+        .await?;
+    event(&mut rx, "ready").await?;
+
+    Ok((tx, rx))
+}
+
+#[tokio::test]
+async fn stalled_sftp_delete_can_be_stopped_without_blocking_other_operations() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let (tx, mut rx) = deletion_client(tmp.path(), true).await?;
+    let request =
+        json!({"op":"remove","path":tmp.path().join("test-only"),"side":"remote","tab":"del"});
+    tx.send(request.clone()).await?;
+    let started = delete_event(&mut rx, false).await?;
+    tx.send(json!({"op":"list","side":"local","path":tmp.path(),"seq":12}))
+        .await?;
+    assert_eq!(event(&mut rx, "list").await?["seq"], 12);
+    tx.send(json!({"op":"control","action":"cancel","id":started["id"]}))
+        .await?;
+    let cancelled = delete_event(&mut rx, true).await?;
+    assert_eq!(cancelled["id"], started["id"]);
+    assert_eq!(cancelled["success"], false);
+    assert!(cancelled["message"]
+        .as_str()
+        .unwrap()
+        .contains("已停止删除"));
+    tx.send(request).await?;
+    let started = delete_event(&mut rx, false).await?;
+    tx.send(json!({"op":"disconnect","tab":"del"})).await?;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let m = rx.recv().await.unwrap();
+            if m["event"] == "progress" && m["id"] == started["id"] && m["done"] == true {
+                assert_eq!(m["success"], false);
+                assert!(m["message"].as_str().unwrap().contains("连接已断开"));
+                break;
+            }
+        }
+    })
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "waits for a nonresponding SFTP subsystem to time out"]
+async fn unresponsive_sftp_remove_times_out_and_releases_the_queue() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let (tx, mut rx) = deletion_client(tmp.path(), true).await?;
+    tx.send(
+        json!({"op":"remove","path":tmp.path().join("test-timeout"),"side":"remote","tab":"del"}),
+    )
+    .await?;
+    let first = delete_event(&mut rx, false).await?;
+    let finished = tokio::time::timeout(Duration::from_secs(25), async {
+        loop {
+            let m = rx.recv().await.context("client stopped")?;
+            if m["event"] == "progress" && m["id"] == first["id"] && m["done"] == true {
+                return anyhow::Ok(m);
+            }
+        }
+    })
+    .await??;
+    assert_eq!(finished["success"], false);
+    assert_eq!(finished["removed"], 0);
+    tx.send(json!({"op":"list","side":"local","path":tmp.path(),"seq":23}))
+        .await?;
+    assert_eq!(event(&mut rx, "list").await?["seq"], 23);
     Ok(())
 }

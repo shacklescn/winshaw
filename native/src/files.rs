@@ -8,6 +8,7 @@ use tokio::{
 use winshaw_core::{files, transfer, workflow::Host};
 // Serialise the final target check and rename across tabs and clients.
 static COMMIT: Mutex<()> = Mutex::const_new(());
+const REMOVE_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Clone)]
 struct Fs(Option<Arc<SftpSession>>);
@@ -22,7 +23,15 @@ fn local_meta(m: std::fs::Metadata) -> V {
     json!({"type":if m.is_dir(){"directory"}else if m.is_file(){"file"}else{"symlink"},"mode":m.permissions().mode()&0o7777,"size":m.len(),"mtime":m.modified().ok().and_then(|t|t.duration_since(UNIX_EPOCH).ok()).map(|t|t.as_millis())})
 }
 fn remote_meta(m: FileAttributes) -> V {
-    json!({"type":if m.is_dir(){"directory"}else if m.is_regular(){"file"}else{"symlink"},"mode":m.permissions.unwrap_or_default()&0o7777,"size":m.len(),"mtime":m.mtime.map(|s|s as u64*1000)})
+    // S_IFSOCK includes the directory bit and S_IFLNK the regular-file bit.
+    // Compare the full type field, otherwise a socket is treated as a tree.
+    let kind = match m.permissions.unwrap_or_default() & 0o170000 {
+        0o040000 => "directory",
+        0o100000 => "file",
+        0o120000 => "symlink",
+        _ => "other",
+    };
+    json!({"type":kind,"mode":m.permissions.unwrap_or_default()&0o7777,"size":m.len(),"mtime":m.mtime.map(|s|s as u64*1000)})
 }
 impl Fs {
     async fn canonical(&self, p: &str) -> Result<String> {
@@ -74,7 +83,6 @@ impl Fs {
                 }
             }
         }
-        entries.sort_by_cached_key(|x| (x["type"] != "directory", text(&x["name"]).to_lowercase()));
         Ok(entries)
     }
     async fn mkdir(&self, p: &str) -> Result<()> {
@@ -221,6 +229,135 @@ impl Client {
             cache.get_or_try_init(|| ssh.sftp()).await?.clone(),
         )))
     }
+    // Capture the connection before scheduling destructive work. A reconnect
+    // must never redirect an old delete to a new session with the same tab ID.
+    pub(super) async fn start_remove(&self, a: &V) -> Result<()> {
+        let path = text(&a["path"]);
+        let side = text(&a["side"]);
+        let tab = text(&a["tab"]);
+        ensure!(matches!(side, "local" | "remote"), "无效的文件面板");
+        ensure!(
+            Path::new(path).is_absolute()
+                && Path::new(path).file_name().is_some()
+                && !path.ends_with('/')
+                && !path.split('/').any(|v| matches!(v, "." | ".."))
+                && !path.contains('\0'),
+            "不能删除根目录或无效路径"
+        );
+        let remote = if side == "remote" {
+            let tabs = self.0.tabs.lock().await;
+            let t = tabs.get(tab).context("请连接 SSH 会话")?;
+            Some((
+                t.ssh.clone().context("SSH 未连接")?,
+                t.sftp.clone(),
+                t.stop.clone(),
+            ))
+        } else {
+            None
+        };
+        let stop = remote
+            .as_ref()
+            .map(|(_, _, s)| s.clone())
+            .unwrap_or_else(|| self.0.stop.clone());
+        let id = uid();
+        let (tx, mut rx) = tokio::sync::watch::channel("run".to_string());
+        self.0.jobs.lock().await.insert(id.clone(), tx);
+        let mut event = json!({"event":"progress","kind":"remove","id":id,"source":path,"side":side,"tab":tab,
+                             "message":"正在删除…","removed":0,"done":false});
+        let location = json!({"path":path,"side":side,"connectionId":tab});
+        self.send(event.clone()).await;
+        let client = self.clone();
+        tokio::spawn(async move {
+            let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let progress = event.clone();
+            let job = async {
+                let src = if let Some((ssh, cache, _)) = remote {
+                    let session =
+                        tokio::time::timeout(REMOVE_TIMEOUT, cache.get_or_try_init(|| ssh.sftp()))
+                            .await
+                            .context("打开 SFTP 超时")??;
+                    Fs(Some(session.clone()))
+                } else {
+                    Fs(None)
+                };
+                client
+                    .remove_tree(src, location, progress, count.clone())
+                    .await
+            };
+            tokio::pin!(job);
+            let result = loop {
+                tokio::select! {
+                    biased;
+                    _=stop.cancelled()=>break Err(anyhow!("连接已断开")),
+                    change=rx.changed()=>if change.is_err() || *rx.borrow_and_update()=="cancel" {
+                        break Err(anyhow!("已停止删除"));
+                    },
+                    r=&mut job=>break r
+                }
+            };
+            client.0.jobs.lock().await.remove(&id);
+            let n = count.load(std::sync::atomic::Ordering::Relaxed);
+            event["done"] = true.into();
+            event["removed"] = n.into();
+            event["success"] = result.is_ok().into();
+            event["message"] = match result {
+                Ok(()) => format!("删除完成 · {n} 项"),
+                Err(e) => format!("{e:#} · 已确认删除 {n} 项，请核对目录"),
+            }
+            .into();
+            client.send(event).await;
+        });
+        Ok(())
+    }
+
+    async fn remove_tree(
+        &self,
+        src: Fs,
+        location: V,
+        progress: V,
+        count: Arc<std::sync::atomic::AtomicUsize>,
+    ) -> Result<()> {
+        use std::sync::atomic::Ordering;
+        let client = self.clone();
+        let last = Arc::new(Mutex::new(std::time::Instant::now()));
+        let host = Host::new(move |op, item| {
+            let (src, client, count, last, progress) = (
+                src.clone(),
+                client.clone(),
+                count.clone(),
+                last.clone(),
+                progress.clone(),
+            );
+            async move {
+                let path = text(&item["path"]);
+                let out = tokio::time::timeout(REMOVE_TIMEOUT, src.edit(op, &item, &item, ""))
+                    .await
+                    .map_err(|_| anyhow!("删除超时 · {path}"))?
+                    .map_err(|e| anyhow!("删除失败 · {path} · {e:#}"))?;
+                if matches!(op, "unlink" | "rmdir") {
+                    let n = count.fetch_add(1, Ordering::Relaxed) + 1;
+                    let mut last = last.lock().await;
+                    if last.elapsed() >= Duration::from_millis(150) {
+                        *last = std::time::Instant::now();
+                        let mut v = progress;
+                        v["removed"] = n.into();
+                        v["message"] = format!("正在删除 · 已删除 {n} 项").into();
+                        let _ = client.0.tx.try_send(v);
+                    }
+                }
+                Ok(out)
+            }
+        });
+        files::run(
+            &host,
+            "mutate",
+            &json!({"kind":"delete","location":location}),
+        )
+        .await
+        .map_err(anyhow::Error::msg)?;
+        Ok(())
+    }
+
     pub(super) async fn files(&self, a: &V) -> Result<V> {
         let op = text(&a["op"]);
         let tab = text(&a["tab"]);
@@ -245,8 +382,16 @@ impl Client {
             let res = self.copy(&src, &dst, a, &id, &mut control).await;
             self.0.jobs.lock().await.remove(&id);
             let retry = res.is_err().then_some(a);
+            let (message, arrival) = match res {
+                Ok((msg, Some(path))) => (
+                    msg,
+                    json!({"tab":tab,"side":if remote{"local"}else{"remote"},"dir":a["dest"],"path":path}),
+                ),
+                Ok((msg, None)) => (msg, V::Null),
+                Err(e) => (format!("传输中止 · {e:#}"), V::Null),
+            };
             return Ok(
-                json!({"event":"progress","id":id,"done":true,"source":p,"retry":retry,"message":res.unwrap_or_else(|e|format!("传输中止 · {e:#}"))}),
+                json!({"event":"progress","id":id,"done":true,"source":p,"retry":retry,"message":message,"arrival":arrival}),
             );
         }
         if op == "download" {
@@ -268,10 +413,13 @@ impl Client {
         }
         if op == "upload" {
             let data = B64.decode(text(&a["data"]))?;
-            let mut f = src.writer(&child(p, text(&a["name"]))?).await?;
+            let target = child(p, text(&a["name"]))?;
+            let mut f = src.writer(&target).await?;
             f.write_all(&data).await?;
             f.shutdown().await?;
-            return Ok(json!({"event":"refresh"}));
+            return Ok(
+                json!({"event":"refresh","arrival":{"tab":tab,"side":a["side"],"dir":p,"path":target}}),
+            );
         }
         let loc = json!({"side":a["side"],"path":p,"connectionId":tab});
         if !matches!(op, "read" | "write") {
@@ -280,7 +428,7 @@ impl Client {
                 "禁止修改根目录"
             )
         }
-        let mut input = json!({"location":loc,"kind":if op=="remove"{"delete"}else{op},"bytes":text(&a["content"]).len(),"size":a["size"],"mtime":a["mtime"],"mode":a["mode"]});
+        let mut input = json!({"location":loc,"kind":op,"bytes":text(&a["content"]).len(),"size":a["size"],"mtime":a["mtime"],"mode":a["mode"]});
         if op == "rename" {
             input["destination"] = loc.clone();
             input["destination"]["path"] = child(
@@ -320,7 +468,7 @@ impl Client {
         a: &V,
         id: &str,
         control: &mut tokio::sync::watch::Receiver<String>,
-    ) -> Result<String> {
+    ) -> Result<(String, Option<String>)> {
         let permit = self.0.transfers.acquire();
         tokio::pin!(permit);
         let _permit = loop {
@@ -337,6 +485,7 @@ impl Client {
                 path(Path::new(from).file_name().context("无效文件名")?.as_ref())?,
             )?,
         )];
+        let mut arrival = None;
         let mut total = 0u64;
         let mut skipped = 0u32;
         let mut buf = vec![0; 65536];
@@ -366,6 +515,9 @@ impl Client {
                 "mkdir" => {
                     if target.is_null() {
                         dst.mkdir(&dest).await?
+                    }
+                    if p == from {
+                        arrival = Some(dest.clone());
                     }
                     for row in src.entries(&p).await? {
                         stack.push((text(&row["path"]).into(), child(&dest, text(&row["name"]))?))
@@ -402,8 +554,11 @@ impl Client {
                 let _ = dst.unlink(&tmp).await;
                 return Err(e);
             }
+            if p == from {
+                arrival = Some(dest);
+            }
         }
-        Ok(format!("传输完成 · {total} B · 跳过 {skipped} 项"))
+        Ok((format!("传输完成 · {total} B · 跳过 {skipped} 项"), arrival))
     }
 }
 async fn check(rx: &mut tokio::sync::watch::Receiver<String>) -> Result<()> {

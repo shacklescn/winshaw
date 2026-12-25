@@ -1,6 +1,6 @@
 # winshaw
 
-winshaw 是一款支持 macOS 和浏览器的 SSH 终端与 SFTP 文件管理器。本分支为 **0.5.0-alpha.1 Rust 预览版**。正式版 [0.4.7](https://github.com/shacklescn/winshaw/releases/tag/v0.4.7) 继续独立使用。
+winshaw 是一款支持 macOS 和浏览器的 SSH 终端与 SFTP 文件管理器。本分支为 **0.5.0-alpha.2 Rust 预览版**。正式版 [0.4.7](https://github.com/shacklescn/winshaw/releases/tag/v0.4.7) 继续独立使用。
 
 | 模块 | 实现 |
 | --- | --- |
@@ -34,7 +34,7 @@ docker compose up -d --build
 
 - 点击左侧加号新建会话。在“分组”下拉框直接选择，或点击“新建分组”输入名称。双击会话连接，右键可编辑、复制、收藏、删除。
 - 用工具栏断开、重连、切换终端和文件。拖动终端标签调整顺序。Mac 使用 ⌘T 新建本地标签、⌘W 关闭当前标签、⌘+/⌘− 或 Control 加滚轮调整字号、⌘0 恢复。
-- “文件”支持双栏拖放、递归复制、传输队列、文件编辑和权限修改。远端执行 `sz`、`rz` 可触发 ZMODEM。
+- “文件”支持双栏拖放、递归复制、传输队列、文件编辑和权限修改。默认按修改日期倒序混排文件和目录。删除在后台运行，可从传输队列停止。远端执行 `sz`、`rz` 可触发 ZMODEM。
 - “AI 助手”仅在主动发送时提交问题和明确选取的上下文。可使用兼容接口或本机 Ollama。生成的命令可先放入原会话的编辑区，需要手动发送。
 
-详见[功能与限制](docs/FEATURES.md)、[构建与测试](docs/RUST.md)和[本次验证记录](docs/VALIDATION-0.5.0-alpha.1.md)。
+详见[功能与限制](docs/FEATURES.md)、[构建与测试](docs/RUST.md)和[本次验证记录](docs/VALIDATION-0.5.0-alpha.2.md)。

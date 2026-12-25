@@ -9,3 +9,4 @@ serde_json.workspace=true
 uuid.workspace=true
 regex-lite="0.1"
 anyhow.workspace=true
+futures-util="0.3"

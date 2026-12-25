@@ -152,8 +152,17 @@ impl Connection {
     }
 }
 impl Client {
-    async fn password(&self, tab: &str, s: &V, label: &str) -> Result<String> {
-        let a=self.ask(tab,json!({"title":s["name"],"message":format!("{}@{}",text(&s["username"]),text(&s["host"])),"detail":label,"password":true})).await?;
+    async fn password(&self, tab: &str, s: &V, kind: &str, label: &str) -> Result<String> {
+        let host = text(&s["host"]);
+        let host = if host.contains(':') {
+            format!("[{host}]")
+        } else {
+            host.to_string()
+        };
+        let a=self.ask(tab,json!({
+            "title":s["name"],"message":format!("{}@{host}:{}",text(&s["username"]),number(s,"port")),
+            "detail":label,"password":true,"kind":kind
+        })).await?;
         Ok(text(&a["value"]).to_owned())
     }
     async fn login(
@@ -226,7 +235,7 @@ impl Client {
                         phrase = text(&creds["passphrase"]).into()
                     }
                     if phrase.is_empty() {
-                        phrase = self.password(tab, s, "私钥口令").await?
+                        phrase = self.password(tab, s, "key", "私钥口令").await?
                     }
                     keys::decode_secret_key(&raw, Some(&phrase)).context("无法解锁私钥")?
                 };
@@ -257,7 +266,7 @@ impl Client {
                 let pass = if let Some(pass) = creds["password"].as_str() {
                     pass.to_owned()
                 } else {
-                    self.password(tab, s, "登录密码 · 仅本次使用").await?
+                    self.password(tab, s, "password", "登录密码").await?
                 };
                 h.authenticate_password(user, pass).await?.success()
             }
@@ -279,8 +288,13 @@ impl Client {
                         let mut answers = vec![];
                         for p in prompts {
                             answers.push(
-                                self.password(tab, s, &format!("{instructions}\n{}", p.prompt))
-                                    .await?,
+                                self.password(
+                                    tab,
+                                    s,
+                                    "interactive",
+                                    &format!("{instructions}\n{}", p.prompt),
+                                )
+                                .await?,
                             )
                         }
                         step = h.authenticate_keyboard_interactive_respond(answers).await?;

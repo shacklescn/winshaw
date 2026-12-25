@@ -38,7 +38,7 @@ LRZSZ_BIN=/path/to/lrzsz/bin cargo test --locked -p winshaw --test modem -- --ig
 ```sh
 cargo run --locked -p xtask -- mac
 codesign --verify --strict "release/rust/winshaw Rust.app"
-hdiutil verify release/rust/winshaw-0.5.0-alpha.1-aarch64.dmg
+hdiutil verify release/rust/winshaw-0.5.0-alpha.2-aarch64.dmg
 ```
 
 Mac 打包命令按本机架构生成应用和 DMG。预览版使用临时签名，无法提供 Developer ID 和公证保证。生产签名及跨版本钥匙串访问需要单独验收。

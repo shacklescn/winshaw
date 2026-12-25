@@ -173,6 +173,7 @@ impl Client {
                     if stop.is_cancelled() {
                         return;
                     }
+                    stop.cancel();
                     tabs.remove(&tab);
                     drop(tabs);
                     c.send(json!({"event":"closed","tab":tab,"message":result.err().map(|e|format!("{e:#}")).unwrap_or_default()})).await;
@@ -220,8 +221,9 @@ impl Client {
                     c.send(event).await;
                 });
             }
-            "list" | "mkdir" | "rename" | "remove" | "chmod" | "read" | "write" | "copy"
-            | "upload" | "download" => {
+            "remove" => self.start_remove(&a).await?,
+            "list" | "mkdir" | "rename" | "chmod" | "read" | "write" | "copy" | "upload"
+            | "download" => {
                 let c = self.clone();
                 tokio::spawn(async move {
                     let result = tokio::select! {_=c.0.stop.cancelled()=>return,r=c.files(&a)=>r};

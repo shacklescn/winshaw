@@ -160,7 +160,7 @@ pub struct App {
     dialog: String,
     form: V,
     prompts: VecDeque<V>,
-    answer: String,
+    credential: dialogs::Credential,
     chosen: HashSet<String>,
     saving: bool,
     status: String,
@@ -243,7 +243,7 @@ impl App {
             dialog: String::new(),
             form: V::Null,
             prompts: VecDeque::new(),
-            answer: String::new(),
+            credential: dialogs::Credential::default(),
             chosen: Default::default(),
             saving: false,
             status: "正在连接工作区".into(),
@@ -348,6 +348,9 @@ impl App {
                         tab.modem = false;
                         self.status = format!("已断开  {}", t(&v["message"]));
                         tab.output(format!("\r\n\x1b[90m[{}]\x1b[0m\r\n", self.status).as_bytes());
+                        if self.prompts.front().is_some_and(|p| p["tab"] == v["tab"]) {
+                            self.credential = Default::default();
+                        }
                         self.prompts.retain(|p| p["tab"] != v["tab"]);
                         if !t(&v["message"]).is_empty() {
                             self.alert = t(&v["message"]).into()
@@ -385,6 +388,7 @@ impl App {
                 }
             }
             "refresh" => {
+                self.arrival(&v);
                 if v["request"] == "form" {
                     self.dismiss()
                 }
@@ -393,7 +397,19 @@ impl App {
             "progress" => {
                 if v["done"] == true {
                     self.status = t(&v["message"]).to_owned();
-                    self.refresh_all()
+                    if v["kind"] == "remove" {
+                        if v["success"] == false {
+                            self.show_jobs = true;
+                        }
+                        if v["side"] == "local" {
+                            self.refresh(0)
+                        } else if v["tab"] == self.active {
+                            self.refresh(1)
+                        }
+                    } else {
+                        self.arrival(&v);
+                        self.refresh_all()
+                    }
                 }
                 self.jobs.retain(|j| j["id"] != v["id"]);
                 self.jobs.insert(0, v);
@@ -407,6 +423,8 @@ impl App {
             }
             "picked" => self.picked(v),
             "offline" => {
+                self.credential = Default::default();
+                self.prompts.clear();
                 self.ready = false;
                 self.login = false;
                 self.status = "服务连接已断开，请刷新页面重新登录".into()

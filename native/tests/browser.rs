@@ -11,6 +11,64 @@ use tokio::{
     time::{sleep, Duration},
 };
 use tokio_tungstenite::{connect_async, tungstenite::Message, MaybeTlsStream, WebSocketStream};
+#[path = "support/ssh.rs"]
+mod ssh;
+async fn seed_ssh(tmp: &std::path::Path) -> Result<V> {
+    use russh::{
+        keys::{Algorithm, HashAlg, PrivateKey},
+        server,
+    };
+    use std::sync::Arc;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let port = listener.local_addr()?.port();
+    let host = PrivateKey::random(&mut rand10::rng(), Algorithm::Ed25519)?;
+    let fingerprint = host.public_key().fingerprint(HashAlg::Sha256).to_string();
+    fs::write(
+        tmp.join("data/hosts.json"),
+        json!({(format!("127.0.0.1:{port}")):fingerprint}).to_string(),
+    )?;
+    let remote = tmp.join("sftp");
+    fs::create_dir(&remote)?;
+    fs::create_dir(remote.join("历史记录"))?;
+    fs::write(remote.join("发布说明.txt"), "test")?;
+    fs::create_dir(remote.join("今日归档"))?;
+    fs::create_dir(remote.join("今日归档/子目录"))?;
+    fs::write(remote.join("今日归档/子目录/记录.txt"), "delete-test")?;
+    let work = tmp.join("work");
+    fs::create_dir(&work)?;
+    for (name, secs) in [("项目文档", 8000), ("历史归档", 300000)] {
+        fs::create_dir(work.join(name))?;
+        fs::File::open(work.join(name))?
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(secs))?;
+    }
+    fs::write(work.join("配置说明.txt"), "demo")?;
+    fs::File::open(work.join("配置说明.txt"))?
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(95000))?;
+    fs::write(remote.join("应用日志.log"), "test")?;
+    for (name, age) in [
+        ("历史记录", 200000),
+        ("发布说明.txt", 90000),
+        ("今日归档", 1200),
+        ("应用日志.log", 60),
+    ] {
+        fs::File::open(remote.join(name))?
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(age))?;
+    }
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let config = server::Config {
+            keys: vec![host],
+            ..Default::default()
+        };
+        let session = server::run_stream(Arc::new(config), stream, ssh::Fixture::default())
+            .await
+            .unwrap();
+        let _ = session.await;
+    });
+    Ok(
+        json!({"id":"ssh-test","name":"开发服务器","username":"dev","host":"127.0.0.1","port":port,"auth":"password","remotePath":remote,"group":"开发测试","lastConnected":1}),
+    )
+}
 struct Browser {
     ws: WebSocketStream<MaybeTlsStream<TcpStream>>,
     seq: u32,
@@ -95,9 +153,14 @@ async fn smoke() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let data = tmp.path().join("data");
     fs::create_dir_all(&data)?;
+    let sessions = if env::var_os("WINSHAW_TEST_PLATFORM").is_none() {
+        vec![seed_ssh(tmp.path()).await?]
+    } else {
+        vec![]
+    };
     fs::write(
         data.join("state.json"),
-        json!({"version":1,"groups":["开发测试"],"sessions":[]}).to_string(),
+        json!({"version":1,"groups":["开发测试"],"sessions":sessions}).to_string(),
     )?;
     let chrome = tmp.path().join("chrome");
     let port = std::net::TcpListener::bind("127.0.0.1:0")?
@@ -228,6 +291,49 @@ async fn smoke() -> Result<()> {
     b.click(767, 482).await?;
     sleep(Duration::from_millis(350)).await;
     b.capture("home").await?;
+    if container.is_none() {
+        b.click(366, 337).await?;
+        sleep(Duration::from_millis(400)).await;
+        b.capture("ssh-prompt").await?;
+        b.call("Input.insertText", json!({"text":"test-only"}))
+            .await?;
+        b.capture("ssh-masked").await?;
+        for action in ["keyDown", "keyUp"] {
+            b.call(
+                "Input.dispatchKeyEvent",
+                json!({"type":action,"key":"Enter","code":"Enter","windowsVirtualKeyCode":13}),
+            )
+            .await?;
+        }
+        sleep(Duration::from_millis(500)).await;
+        b.capture("ssh-connected").await?;
+        let after: V = serde_json::from_slice(&fs::read(data.join("state.json"))?)?;
+        assert!(
+            after["sessions"][0]["lastConnected"].as_u64().unwrap_or(0) > 1,
+            "password did not open the SSH session"
+        );
+        assert!(!data.join("secrets.json").exists());
+        b.click(681, 72).await?;
+        sleep(Duration::from_millis(420)).await;
+        b.capture("ssh-files").await?;
+        b.click(843, 360).await?;
+        b.click(1084, 157).await?;
+        b.capture("ssh-transfer-dialog").await?;
+        b.click(841, 509).await?;
+        sleep(Duration::from_millis(350)).await;
+        b.capture("ssh-download").await?;
+        assert_eq!(fs::read(tmp.path().join("work/应用日志.log"))?, b"test");
+        b.click(842, 394).await?;
+        b.click(843, 294).await?;
+        b.capture("ssh-delete-dialog").await?;
+        b.click(841, 510).await?;
+        sleep(Duration::from_millis(350)).await;
+        b.capture("ssh-delete-done").await?;
+        assert!(!tmp.path().join("sftp/今日归档").exists());
+        assert!(tmp.path().join("sftp/历史记录").exists());
+        b.click(374, 120).await?;
+        b.capture("after-close").await?;
+    }
     b.click(316, 230).await?;
     b.capture("form").await?;
     b.click(855, 293).await?;
@@ -257,8 +363,9 @@ async fn smoke() -> Result<()> {
         )?;
     }
     let v: V = serde_json::from_slice(&fs::read(data.join("state.json"))?)?;
-    assert_eq!(v["sessions"][0]["host"], "127.0.0.1");
-    assert_eq!(v["sessions"][0]["group"], "开发测试");
+    let saved = &v["sessions"][sessions.len()];
+    assert_eq!(saved["host"], "127.0.0.1");
+    assert_eq!(saved["group"], "开发测试");
     assert!(!v.to_string().contains("one-time-only"));
     assert!(!data.join("secrets.json").exists());
     b.click(410, 120).await?;
