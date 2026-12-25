@@ -51,4 +51,4 @@ codesign --verify --strict "release/0.5.0/mac-arm64/winshaw.app"
 hdiutil verify release/winshaw-0.5.0-arm64.dmg
 ```
 
-Mac 打包命令按本机架构生成应用和 DMG。本次安装包使用临时签名，未使用 Developer ID 签名，尚未通过 Apple 公证。更换程序版本时系统可能再次询问钥匙串权限。
+Mac 打包命令按本机架构生成应用和 DMG。生成后会校验镜像并只读挂载，检查 `winshaw.app` 和指向 `/Applications` 的快捷方式。通过检查并卸载后才会替换目标 DMG。可用 `cargo test --locked -p xtask` 在 macOS 上复测。本次安装包使用临时签名，未使用 Developer ID 签名，尚未通过 Apple 公证。更换程序版本时系统可能再次询问钥匙串权限。

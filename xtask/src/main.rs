@@ -21,8 +21,11 @@ fn web(release: bool) -> Result<()> {
     }
     run(&mut command)
 }
+#[cfg(target_os = "macos")]
+mod dmg;
+
+#[cfg(target_os = "macos")]
 fn bundle() -> Result<()> {
-    ensure!(cfg!(target_os = "macos"), "请在 macOS 上构建");
     run(Command::new("cargo").args([
         "build",
         "--locked",
@@ -81,25 +84,17 @@ fn bundle() -> Result<()> {
         .args(["--verify", "--strict"])
         .arg(&bundle))?;
     let dmg = dir.join(format!("winshaw-{version}-{arch}.dmg"));
-    run(Command::new("hdiutil")
-        .args([
-            "create",
-            "-ov",
-            "-volname",
-            "winshaw",
-            "-format",
-            "UDZO",
-            "-srcfolder",
-        ])
-        .arg(&bundle)
-        .arg(dmg))
+    dmg::create(&bundle, &dmg)
 }
 fn main() -> Result<()> {
     env::set_current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())?;
     match env::args().nth(1).as_deref() {
         Some("web") => web(true),
         Some("web-dev") => web(false),
+        #[cfg(target_os = "macos")]
         Some("mac") => bundle(),
+        #[cfg(not(target_os = "macos"))]
+        Some("mac") => bail!("请在 macOS 上构建"),
         _ => bail!("cargo run -p xtask -- web | web-dev | mac"),
     }
 }

@@ -2,7 +2,7 @@
 
 ## Mac 与 Web
 
-- 使用 0.5.0 重建 macOS、WebAssembly 和双架构 Linux 服务。工作区格式检查、Clippy 和 WebAssembly Clippy 均通过。`cargo test --workspace --locked -- --include-ignored` 共 34 项通过，零失败、零跳过。
+- 使用 0.5.0 重建 macOS、WebAssembly 和双架构 Linux 服务。工作区格式检查、Clippy 和 WebAssembly Clippy 均通过。`cargo test --workspace --locked -- --include-ignored` 连同两项 DMG 回归测试共 36 项通过，零失败、零跳过。
 - SSH 和 SFTP 使用临时回环服务。测试包含密码和密钥登录、取消认证、指纹变化、终端换行、SFTP 目录删除、超时、停止与符号链接，以及 lrzsz 双向互通。浏览器测试在独立 Chrome 配置下执行。
 - Apple Silicon DMG 通过镜像校验、只读挂载、程序一致性核对和临时签名验证，从挂载卷在隔离目录启动成功。没有 Intel Mac 安装包，未使用 Developer ID 签名或 Apple 公证。
 - Linux 镜像分别在 arm64 和 amd64 启动，两个平台各通过一次浏览器登录、会话新建、分组选择、本地终端和文件面板测试。amd64 在 Apple Silicon 上通过 Docker Desktop 运行。
@@ -13,13 +13,17 @@ Mac 测试使用合成的旧格式凭据和临时目录。全新配置和已打�
 
 Docker 测试运行了两次 `0.4.7 arm64 → 0.5.0 amd64 → 0.4.7 arm64`，分别使用临时卷里的 `.master.key` 与环境变量 `WINSHAW_SECRET_KEY`。用旧版接口保存测试会话、密码、私钥、跳板引用和 AI 配置。切换至新版后核对密码解密、私钥原始字节、跳板关系、字号及 AI 密钥标记，并改名分组。切回旧版后确认分组修改保留，仍能读取密钥。Compose 同项目默认卷名与 0.4.7 一致，也检查了预览版外部卷的配置解析。
 
+## DMG 安装窗口修复
+
+首次发布的 DMG 缺少 `Applications` 快捷方式。重新封装后只读挂载，确认镜像根目录包含 `winshaw.app` 和指向 `/Applications` 的符号链接。应用包内容与首次发布逐文件比对一致，签名验证通过。安装包校验值以下表和发布页的 `SHA256SUMS` 为准。Docker 离线包不变。
+
 ## 产物
 
 三个下载文件的 SHA-256 均已验证。递归读取离线包内的 OCI 索引，核对各架构、配置和每层内容摘要，实际重新导入了双架构包。
 
 | 文件 | SHA-256 |
 | --- | --- |
-| `winshaw-0.5.0-arm64.dmg` | `42e86cdbea08f90d3f182901602bb8b7adf255262901b1257644c4ce0c3f94a8` |
+| `winshaw-0.5.0-arm64.dmg` | `29756aaab42e277d24046122d5c43f2f6f75643411ead1d4053e00f2f97697c8` |
 | `winshaw-web-0.5.0-linux-amd64-arm64.tar.gz` | `1559cd035d53dd95119182e87843a2ea4951512164565452a3a4c2412c88d4e2` |
 | `winshaw-web-0.5.0-linux-amd64.tar.gz` | `36c6f87e2da43e5a7935db82d4f636436a734d154c0133d904e00ebf63404b39` |
 
