@@ -2,13 +2,15 @@
 
 macOS 上的 SSH 终端、SFTP 文件工作区与 AI 助手。**0.4.6** 新增终端内的 lrzsz 双向传输，可直接执行 `sz` 下载和 `rz` 上传文件。
 
+当前分支为 **0.4.7-rust.1 预览版**。Mac 和 Web 共享 Rust 后端核心。参阅 [Rust 构建、试用与回退指南](docs/RUST.md)。
+
 ## 运行
 
 - 下载：[GitHub Releases 安装包](https://github.com/shacklescn/winshaw/releases/latest)。
 - 容器 / 浏览器部署：参见 [Docker 部署指南](docs/DOCKER.md)（`docker compose up -d --build`）。
 - 系统：macOS 13 或以上，Apple Silicon（M 系列）。当前在本机 arm64 系统构建和验证；尚未在所有最低版本系统上实测。
-- 应用构建路径：`release/0.4.6/mac-arm64/winshaw.app`。
-- 安装镜像为 `release/winshaw-0.4.6-arm64.dmg`。打开镜像，将 winshaw 拖入「应用程序」。[0.4.6 验证记录](docs/VALIDATION-0.4.6.md)
+- 应用构建路径：`release/0.4.7-rust.1/mac-arm64/winshaw.app`。
+- 预览版安装镜像为 `release/winshaw-0.4.7-rust.1-arm64.dmg`。打开镜像，将 winshaw 拖入「应用程序」。[0.4.6 验证记录](docs/VALIDATION-0.4.6.md)
 - 不需要另外安装 Node.js、Python 或 Xcode 即可运行打包应用。
 - 当前安装包使用本机临时签名，尚无 Apple 公证。确认来自本仓库 Releases 后，如首次打开提示“Apple 无法验证”，可到「系统设置 → 隐私与安全性」对 winshaw 选择「仍要打开」。[Apple 官方说明](https://support.apple.com/zh-cn/102445)
 
@@ -161,7 +163,7 @@ AI 只提交你输入的问题和主动附加、预览后的上下文。可附�
 
 ## 开发与构建
 
-开发需要 Node.js 24、pnpm 11 和 macOS。依赖使用锁文件固定。`test:geometry` 另需本机 Python 3 与 Bash，以真实 PTY 验证 Readline。`test:wheel-input` 使用同一 PTY 和系统 Vim 验证滚轮。打包应用运行不需要这些测试工具。
+开发需要 Node.js 24 和 pnpm 11。请先按 [Rust 构建指南](docs/RUST.md#从源码构建) 安装 Rust、Wasm 编译目标与 wasm-bindgen CLI。Mac 应用需要在 macOS 上构建。依赖使用锁文件固定。`test:geometry` 另需本机 Python 3 与 Bash，以真实 PTY 验证 Readline。`test:wheel-input` 使用同一 PTY 和系统 Vim 验证滚轮。打包应用运行不需要这些测试工具。
 
 集成测试使用 macOS 自带的 `ssh-keygen`、`ssh-agent` 和 `ssh-add`，测试密钥仅用于本机 loopback 服务；打包应用不需要安装这些开发依赖。
 

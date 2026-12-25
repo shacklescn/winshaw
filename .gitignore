@@ -5,3 +5,6 @@ release/
 .DS_Store
 *.log
 artifacts/
+
+/backend/target/
+/backend/pkg/

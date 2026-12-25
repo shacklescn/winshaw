@@ -1,18 +1,15 @@
 import fs from 'node:fs';
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { core, flow } from './core';
 import { Writable, type Readable } from 'node:stream';
 import type { SFTPWrapper, Stats } from 'ssh2';
 import type { DirectoryListing, FileEntry, FileLocation, FileMutation, TextDocument } from '../shared/types';
 
-const TEXT_LIMIT = 2 * 1024 * 1024;
 
 /** Treat server filenames as single components, even on a different host platform. */
 export function safeChildPath(parent: string, name: string): string {
-  if (typeof name !== 'string' || !name || name === '.' || name === '..' || /[\\/\0]/.test(name) || /^[A-Za-z]:/.test(name)) {
-    throw new Error('Invalid child name / 文件名称不安全');
-  }
+  core('child', name);
   return path.posix.join(parent, name);
 }
 
@@ -39,10 +36,7 @@ export class FileService {
   }
 
   normalize(location: FileLocation): FileLocation {
-    if (!location || !['local', 'remote'].includes(location.side) || typeof location.path !== 'string' || !location.path.trim() || location.path.includes('\0')) {
-      throw new Error('Invalid file path / 文件路径无效');
-    }
-    if (location.side === 'remote' && (typeof location.connectionId !== 'string' || !location.connectionId)) throw new Error('Remote connection required');
+    core('location', location);
     return { ...location, path: location.side === 'local' ? path.resolve(location.path) : path.posix.normalize(location.path) };
   }
 
@@ -105,10 +99,6 @@ export class FileService {
     return { path: location.path, entries: entries.sort((a, b) => a.name.localeCompare(b.name)) };
   }
 
-  private assertMutable(location: FileLocation): void {
-    if (location.path === '/' || (location.side === 'remote' && ['.', '..', '~'].includes(location.path))) throw new Error('Refusing mutation of root / 不能修改根目录');
-  }
-
   async mkdir(input: FileLocation, recursive = false): Promise<void> {
     const location = this.normalize(input);
     if (location.side === 'local') { await fsp.mkdir(location.path, { recursive }); return; }
@@ -124,33 +114,37 @@ export class FileService {
   }
 
   async mutate(mutation: FileMutation): Promise<void> {
-    if (!mutation || !['mkdir', 'rename', 'delete', 'chmod'].includes(mutation.kind)) throw new Error('Invalid file operation');
+    if (!mutation) throw new Error('Invalid file operation');
     const location = this.normalize(mutation.location);
-    this.assertMutable(location);
-    if (mutation.kind === 'mkdir') return this.mkdir(location);
-    if (mutation.kind === 'rename') {
-      const destination = this.normalize({ ...location, path: mutation.newPath });
-      this.assertMutable(destination);
-      if (await this.exists(destination)) throw new Error('Rename conflict / 目标已存在');
-      return this.rename(location, destination);
+    const destination = mutation.kind === 'rename' ? this.normalize({ ...location, path: mutation.newPath }) : undefined;
+    await flow('mutate', { ...mutation, location, destination }, (op, arg) => this.fileIO(op, arg));
+  }
+
+  private async fileIO(op: string, arg: unknown): Promise<unknown> {
+    const loc = arg as FileLocation;
+    switch (op) {
+      case 'stat': return this.stat(loc);
+      case 'exists': return this.exists(loc);
+      case 'children': return (await this.list(loc)).entries.map(child => ({...loc, path:safeChildPath(loc.path,child.name)}));
+      case 'mkdir': return this.mkdir(loc);
+      case 'rename': {
+        const {location, destination} = arg as {location:FileLocation;destination:FileLocation};
+        return this.rename(location, destination);
+      }
+      case 'chmod': {
+        const {location, mode} = arg as {location:FileLocation;mode:number};
+        if (location.side === 'local') return fsp.chmod(location.path, mode);
+        const sftp = await this.remote(location);
+        return new Promise<void>((resolve, reject) => sftp.chmod(location.path, mode, error => error ? reject(error) : resolve()));
+      }
+      case 'unlink':
+      case 'rmdir': {
+        if (loc.side === 'local') return fsp[op](loc.path);
+        const sftp = await this.remote(loc);
+        return new Promise<void>((resolve, reject) => sftp[op](loc.path, error => error ? reject(error) : resolve()));
+      }
+      default: throw new Error('Invalid file operation');
     }
-    if (mutation.kind === 'chmod') {
-      if (!Number.isInteger(mutation.mode) || mutation.mode < 0 || mutation.mode > 0o7777) throw new Error('Invalid permission mode / 权限无效');
-      if ((await this.stat(location)).type === 'symlink') throw new Error('Cannot chmod a symlink');
-      if (location.side === 'local') return fsp.chmod(location.path, mutation.mode);
-      const sftp = await this.remote(location);
-      return new Promise<void>((resolve, reject) => sftp.chmod(location.path, mutation.mode, error => error ? reject(error) : resolve()));
-    }
-    const metadata = await this.stat(location);
-    if (metadata.type === 'directory') {
-      for (const child of (await this.list(location)).entries) await this.mutate({ kind: 'delete', location: { ...location, path: child.path } });
-      if (location.side === 'local') return fsp.rmdir(location.path);
-      const sftp = await this.remote(location);
-      return new Promise<void>((resolve, reject) => sftp.rmdir(location.path, error => error ? reject(error) : resolve()));
-    }
-    if (location.side === 'local') return fsp.unlink(location.path);
-    const sftp = await this.remote(location);
-    return new Promise<void>((resolve, reject) => sftp.unlink(location.path, error => error ? reject(error) : resolve()));
   }
 
   private async rename(source: FileLocation, destination: FileLocation): Promise<void> {
@@ -202,54 +196,60 @@ export class FileService {
     return stream;
   }
 
-  async readText(input: FileLocation): Promise<TextDocument> {
-    const location = this.normalize(input);
-    const metadata = await this.stat(location);
-    if (metadata.type !== 'file') throw new Error('Only regular text files can be edited');
-    if (metadata.size > TEXT_LIMIT) throw new Error('Text file too large: maximum 2 MiB');
+  private async decodeText(location:FileLocation, {limit,message}:{limit:number;message:string}) {
     const chunks: Buffer[] = []; let size = 0;
     const stream = await this.readStream(location);
     for await (const chunk of stream) {
       const bytes = Buffer.from(chunk); size += bytes.length;
-      if (size > TEXT_LIMIT) { stream.destroy(); throw new Error('Text file too large: maximum 2 MiB'); }
+      if (size > limit) { stream.destroy(); throw new Error(message); }
       chunks.push(bytes);
     }
     const bytes = Buffer.concat(chunks); let content: string;
     try { content = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { throw new Error('Binary file / 二进制文件不能编辑'); }
-    if (/[\x00-\x08\x0b\x0e-\x1f]/.test(content)) throw new Error('Binary file / 二进制文件不能编辑');
-    const after = await this.stat(location);
-    if (metadata.size !== after.size || metadata.mtime !== after.mtime || size !== after.size) throw new Error('Read conflict: file changed while opening');
-    return { location, content, size: metadata.size, mtime: metadata.mtime };
+    return {content, size};
+  }
+
+  private async replace(temporary:FileLocation, location:FileLocation) {
+    if (location.side === 'local') return this.rename(temporary,location);
+    const sftp = await this.remote(location);
+    await new Promise<void>((resolve, reject) => {
+      const fallback = () => sftp.rename(temporary.path, location.path, renameError => renameError ? reject(renameError) : resolve());
+      const unsupported = (error: Error & { code?: number }) => error.code === 8 || /unsupported|not support/i.test(error.message);
+      try { sftp.ext_openssh_rename(temporary.path, location.path, error => {
+        if (!error) return resolve();
+        if (!unsupported(error)) return reject(error);
+        fallback();
+      }); } catch (error) { if (error instanceof Error && unsupported(error)) fallback(); else reject(error); }
+    });
+  }
+
+  async readText(input: FileLocation): Promise<TextDocument> {
+    const location = this.normalize(input);
+    return flow('readText', {location}, (op,arg) => op === 'read'
+      ? this.decodeText(location,arg as {limit:number;message:string}) : this.fileIO(op,arg));
   }
 
   async writeText(document: TextDocument): Promise<TextDocument> {
-    const location = this.normalize(document.location); this.assertMutable(location);
-    if (typeof document.content !== 'string' || Buffer.byteLength(document.content) > TEXT_LIMIT) throw new Error('Text file too large: maximum 2 MiB');
-    const before = await this.stat(location);
-    if (before.type !== 'file' || before.size !== document.size || before.mtime !== document.mtime) throw new Error('Edit conflict / 文件已改变，请保留编辑并重新打开');
-    const temporary = { ...location, path: `${location.path}.winshaw-${randomUUID()}.tmp` };
-    try {
-      const stream = await this.writeStream(temporary, 0, true);
-      await new Promise<void>((resolve, reject) => { stream.once('error', reject); stream.once('finish', resolve); stream.end(document.content, 'utf8'); });
-      const current = await this.stat(location);
-      if (current.size !== document.size || current.mtime !== document.mtime || current.type !== 'file') throw new Error('Edit conflict / 文件已改变，请保留编辑并重新打开');
-      await this.mutate({ kind: 'chmod', location: temporary, mode: before.mode & 0o7777 });
-      if (location.side === 'local') await this.rename(temporary, location);
-      else {
-        const sftp = await this.remote(location);
-        await new Promise<void>((resolve, reject) => {
-          const fallback = () => sftp.rename(temporary.path, location.path, renameError => renameError ? reject(renameError) : resolve());
-          const unsupported = (error: Error & { code?: number }) => error.code === 8 || /unsupported|not support/i.test(error.message);
-          try { sftp.ext_openssh_rename(temporary.path, location.path, error => {
-            if (!error) return resolve();
-            if (!unsupported(error)) return reject(error);
-            fallback();
-          }); } catch (error) { if (error instanceof Error && unsupported(error)) fallback(); else reject(error); }
-        });
+    const {content, size, mtime} = document;
+    const location = this.normalize(document.location);
+    const bytes = typeof content === 'string' ? Buffer.byteLength(content) : -1;
+    let owned = false;
+    return flow('writeText', {location,size,mtime,bytes}, async (op,arg) => {
+      const temp = arg as FileLocation;
+      switch (op) {
+        case 'read': return this.decodeText(location,arg as {limit:number;message:string});
+        case 'writeExclusive': {
+          const stream = await this.writeStream(temp, 0, true);
+          await new Promise<void>((resolve,reject) => {
+            stream.once('open', () => { owned = true; });
+            stream.once('error',reject); stream.once('finish',resolve); stream.end(content,'utf8');
+          });
+          return;
+        }
+        case 'replace': return this.replace(temp,location);
+        case 'cleanup': if (owned) await this.fileIO('unlink',temp); return;
+        default: return this.fileIO(op,arg);
       }
-    } finally {
-      try { await this.mutate({ kind: 'delete', location: temporary }); } catch { /* Original failure is the useful error; temp may have moved. */ }
-    }
-    return this.readText(location);
+    });
   }
 }

@@ -15,6 +15,7 @@ try{
   run('hdiutil',['create','-volname','winshaw','-srcfolder',stage,'-ov','-format','UDZO',output]);
   run('hdiutil',['verify',output]);
   const digest=createHash('sha256').update(await readFile(output)).digest('hex');
-  await writeFile('release/SHA256SUMS',`${digest}  ${path.basename(output)}\n`);
+  const sums = version.includes('-') ? output + '.sha256' : 'release/SHA256SUMS';
+  await writeFile(sums,`${digest}  ${path.basename(output)}\n`);
   console.log(`Disk image ready: ${output}`);
 }finally{await rm(stage,{recursive:true,force:true});}

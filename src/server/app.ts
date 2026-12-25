@@ -1,10 +1,10 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { mkdir, readdir, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import ssh2 from 'ssh2';
+import { sessionHost } from '../main/session-host';
 import { Store } from '../main/store';
 import { SSHService } from '../main/ssh';
 import { LocalShellService } from '../main/local-shell';
@@ -14,7 +14,7 @@ import { AIStore } from '../main/ai-store';
 import { AIService } from '../main/ai';
 import { SSHKeyStore } from '../main/key-store';
 import { confirmHostKey } from '../main/host-trust';
-import type { AppEvent, Credentials, ExportSessionSelection, Session } from '../shared/types';
+import type { AppEvent, ExportSessionSelection } from '../shared/types';
 import { createSecretCodec } from './crypto';
 import { PromptBroker } from './prompts';
 import { WebSocketHub } from './ws';
@@ -69,18 +69,7 @@ function readPackageVersion(): string {
       }
     } catch { /* Try next path. */ }
   }
-  return '0.4.6';
-}
-
-function validateCredentials(value: unknown): Credentials | undefined {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== 'object') throw new Error('认证资料无效');
-  const c = value as Credentials;
-  if ((c.password !== undefined && (typeof c.password !== 'string' || c.password.length > 65536))
-    || (c.passphrase !== undefined && (typeof c.passphrase !== 'string' || c.passphrase.length > 65536))) {
-    throw new Error('认证资料无效');
-  }
-  return { password: c.password, passphrase: c.passphrase, remember: c.remember === true };
+  return '0.4.7-rust.1';
 }
 
 function parseCookies(header: string | undefined): Record<string, string> {
@@ -221,7 +210,6 @@ export async function createWebServer(options: WebServerOptions): Promise<Runnin
   let local!: LocalShellService;
   let files!: FileService;
   let transfers!: TransferService;
-  const connectionIdentities = new Map<string, string>();
 
   const hub = new WebSocketHub({
     authorize: req => sameOrigin(req) && isAuthenticated(req),
@@ -261,43 +249,6 @@ export async function createWebServer(options: WebServerOptions): Promise<Runnin
     return key;
   };
 
-  async function prepareCredentials(session: Session, credentials: Credentials, label = '连接'): Promise<Credentials> {
-    const c = { ...credentials };
-    if (session.auth === 'password' && c.password === undefined) {
-      const answer = await prompts.askAuth({
-        name: `${label} · ${session.name}`,
-        instructions: `${session.username}@${session.host}:${session.port}`,
-        prompts: [{ prompt: '登录密码（仅本次使用）', echo: false }],
-      });
-      if (!answer) throw new Error('认证已取消');
-      c.password = answer[0];
-    }
-    if (session.auth === 'key' && session.savedKeyId) {
-      const key = savedKey(session.savedKeyId);
-      if (key.encrypted && !key.hasSavedPassphrase && c.passphrase === undefined) {
-        const answer = await prompts.askAuth({
-          name: `解锁 SSH Key · ${session.name}`,
-          instructions: `${key.name}\n${key.fingerprint}`,
-          prompts: [{ prompt: '私钥口令（仅本次使用）', echo: false }],
-        });
-        if (!answer) throw new Error('认证已取消');
-        c.passphrase = answer[0];
-      }
-    } else if (session.auth === 'key' && session.privateKeyPath && !c.passphrase) {
-      const parsed = ssh2.utils.parseKey(await readFile(session.privateKeyPath));
-      if (parsed instanceof Error && /encrypted|passphrase/i.test(parsed.message)) {
-        const answer = await prompts.askAuth({
-          name: `解锁私钥 · ${session.name}`,
-          instructions: session.privateKeyPath,
-          prompts: [{ prompt: '私钥口令', echo: false }],
-        });
-        if (!answer) throw new Error('认证已取消');
-        c.passphrase = answer[0];
-      }
-    }
-    return c;
-  }
-
   ssh = new SSHService({
     zmodem: prompts,
     emit: event => {
@@ -316,6 +267,7 @@ export async function createWebServer(options: WebServerOptions): Promise<Runnin
   local = new LocalShellService(emit, { cwd: localDir, zmodem: prompts });
   files = new FileService(id => ssh.getSFTP(id), id => ssh.endpointIdentity(id));
   transfers = new TransferService(files, emit);
+  const sessionService = sessionHost({store, ssh, transfers, changed, savedKey, ask: prompt => prompts.askAuth(prompt)});
 
   const rpc: Record<string, (...args: any[]) => unknown> = {
     listSSHKeys: () => { assertKeyStore(); return keyStore.list(); },
@@ -323,10 +275,7 @@ export async function createWebServer(options: WebServerOptions): Promise<Runnin
     renameSSHKey: (id: string, name: string) => { assertKeyStore(); return keyStore.rename(id, name); },
     deleteSSHKey: (id: string) => {
       assertKeyStore();
-      return keyStore.remove(id, () => {
-        const used = store.read().sessions.filter(session => session.savedKeyId === id);
-        if (used.length) throw new Error(`该 Key 被 ${used.length} 个会话引用，请先在这些会话中更换 Key。`);
-      });
+      return keyStore.remove(id, () => sessionService.assertUnused(id));
     },
     exportSSHKeyData: async (id: string) => {
       const key = savedKey(id);
@@ -342,15 +291,7 @@ export async function createWebServer(options: WebServerOptions): Promise<Runnin
       state: store.read(), home: localDir, platform: process.platform, version,
       connections: [...ssh.list(), ...local.list()], transfers: transfers.list(), runtime: 'web',
     }),
-    saveSession: async (session: Session, credentials: unknown) => {
-      const c = validateCredentials(credentials);
-      if (session?.auth === 'key' && session.savedKeyId) savedKey(session.savedKeyId);
-      const saved = store.saveSession(session);
-      if (c && !saved.savedKeyId) await store.setCredentials(saved.id, c);
-      ssh.syncSessionName(saved.id, saved.name);
-      changed();
-      return store.findSession(saved.id);
-    },
+    saveSession: sessionService.save,
     deleteSession: (id: string) => { store.deleteSession(id); changed(); },
     createGroup: (name: string) => { store.createGroup(name); return changed(); },
     renameGroup: (name: string, nextName: string) => { store.renameGroup(name, nextName); return changed(); },
@@ -372,35 +313,9 @@ export async function createWebServer(options: WebServerOptions): Promise<Runnin
       filename: `winshaw-${Date.now()}.log`,
       content: local.has(id) ? local.getLog(id) : ssh.getLog(id),
     }),
-    connect: async (id: string, input: unknown) => {
-      const s = store.findSession(id);
-      if (!s) throw new Error('会话不存在');
-      let jumpCredentials: Credentials | undefined;
-      try {
-        if (s.jumpSessionId) {
-          const jump = store.findSession(s.jumpSessionId);
-          if (jump) jumpCredentials = await prepareCredentials(jump, jump.savedKeyId ? {} : store.getCredentials(jump.id) || {}, '跳板认证');
-        }
-        const c = await prepareCredentials(s, { ...(s.savedKeyId ? {} : store.getCredentials(id)), ...validateCredentials(input) });
-        const connection = await ssh.connect(s, c, jumpCredentials);
-        const identity = JSON.stringify([s.id, s.host, s.port, s.username]);
-        const previous = ssh.list().filter(item => item.id !== connection.id && ['failed', 'disconnected'].includes(item.status));
-        for (const old of previous) if (connectionIdentities.get(old.id) === identity) await transfers.rebindConnection(old.id, connection.id);
-        connectionIdentities.set(connection.id, identity);
-        store.markConnected(s.id);
-        if (c.remember !== undefined && !s.savedKeyId) await store.setCredentials(id, c);
-        changed();
-        return connection;
-      } finally { jumpCredentials = undefined; }
-    },
+    connect: sessionService.connect,
     disconnect: (id: string) => (local.has(id) ? local.disconnect(id) : ssh.disconnect(id)),
-    duplicateSSHChannel: async (id: string) => {
-      if (typeof id !== 'string') throw new Error('无效的连接标识');
-      const connection = await ssh.duplicateChannel(id);
-      const identity = connectionIdentities.get(id);
-      if (identity) connectionIdentities.set(connection.id, identity);
-      return connection;
-    },
+    duplicateSSHChannel: sessionService.duplicate,
     openLocalShell: () => local.open(),
     listFiles: location => files.list(location),
     mutateFile: mutation => files.mutate(mutation),

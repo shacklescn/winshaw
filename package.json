@@ -1,6 +1,6 @@
 {
   "name": "winshaw",
-  "version": "0.4.6",
+  "version": "0.4.7-rust.1",
   "description": "SSH terminal and SFTP workspace for macOS",
   "private": true,
   "type": "module",
@@ -9,16 +9,17 @@
   "license": "MIT",
   "scripts": {
     "setup:electron": "install-electron",
-    "dev": "node scripts/dev.mjs",
-    "build": "vite build && node scripts/build.mjs",
-    "build:web": "vite build && node scripts/build-web.mjs",
+    "build:core": "node scripts/build-core.mjs",
+    "dev": "node scripts/build-core.mjs && node scripts/dev.mjs",
+    "build": "node scripts/build-core.mjs && vite build && node scripts/build.mjs",
+    "build:web": "node scripts/build-core.mjs && vite build && node scripts/build-web.mjs",
     "start:web": "node dist/server/index.cjs",
-    "test:web:lrzsz": "node --import tsx scripts/web-lrzsz.mjs",
-    "test:web": "node --import tsx scripts/web-e2e.mjs",
-    "docker:build:x86": "docker buildx build --platform linux/amd64 -t winshaw-web:0.4.6-amd64 -t winshaw-web:latest --load .",
-    "docker:save:x86": "mkdir -p release && docker save winshaw-web:0.4.6-amd64 | gzip -c > release/winshaw-web-0.4.6-linux-amd64.tar.gz",
-    "typecheck": "tsc --noEmit",
-    "test": "tsx --test tests/*.test.ts",
+    "test:web:lrzsz": "node scripts/build-core.mjs && node --import tsx scripts/web-lrzsz.mjs",
+    "test:web": "node scripts/build-core.mjs && node --import tsx scripts/web-e2e.mjs",
+    "docker:build:x86": "docker buildx build --platform linux/amd64 -t winshaw-web:0.4.7-rust.1-amd64 --load .",
+    "docker:save:x86": "mkdir -p release && docker save winshaw-web:0.4.7-rust.1-amd64 | gzip -c > release/winshaw-web-0.4.7-rust.1-linux-amd64.tar.gz",
+    "typecheck": "node scripts/build-core.mjs && tsc --noEmit",
+    "test": "node scripts/build-core.mjs --test && tsx --test tests/*.test.ts",
     "test:ui": "node --import tsx scripts/ui-regressions.mjs",
     "test:chrome": "node --import tsx scripts/ui-chrome.mjs",
     "test:groups": "node --import tsx scripts/session-groups.mjs",
@@ -57,7 +58,8 @@
       "output": "release"
     },
     "files": [
-      "dist/**/*",
+      "dist/main/**/*",
+      "dist/renderer/**/*",
       "package.json"
     ],
     "mac": {

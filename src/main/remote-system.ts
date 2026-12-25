@@ -1,5 +1,6 @@
 import type { Client, ClientChannel } from 'ssh2';
-import { LINUX_DISTRIBUTIONS, type LinuxDistribution, type RemoteSystem } from '../shared/remote-system';
+import { core } from './core';
+import type { RemoteSystem } from '../shared/remote-system';
 
 const POSIX_PROBE = `sh -c 'uname -s; if [ -r /etc/os-release ]; then cat /etc/os-release; elif [ -r /usr/lib/os-release ]; then cat /usr/lib/os-release; fi'`;
 const WINDOWS_PROBE = 'powershell.exe -NoLogo -NoProfile -NonInteractive -Command "[Environment]::OSVersion.Platform"';
@@ -8,16 +9,7 @@ const PROBE_TIMEOUT = 3000;
 
 /** Treat remote release metadata as data, never as shell instructions. */
 export function parseRemoteSystem(output: string): RemoteSystem | undefined {
-  const lines = output.trim().split(/\r?\n/), kernel = lines[0]?.trim();
-  if (kernel === 'Darwin') return { family: 'macos' };
-  if (kernel === 'FreeBSD') return { family: 'freebsd' };
-  if (kernel === 'Win32NT' || /^(?:MINGW\w*|MSYS\w*|CYGWIN\w*)_NT-[\d.]+/.test(kernel)) return { family: 'windows' };
-  if (kernel !== 'Linux') return undefined;
-  const line = lines.slice(1).find(value => /^ID=/.test(value));
-  const match = line?.match(/^ID=(?:"([a-z0-9._-]+)"|'([a-z0-9._-]+)'|([a-z0-9._-]+))\s*$/);
-  let id = match?.[1] ?? match?.[2] ?? match?.[3];
-  if (id === 'opensuse-leap' || id === 'opensuse-tumbleweed') id = 'opensuse';
-  return id && LINUX_DISTRIBUTIONS.includes(id as LinuxDistribution) ? { family: 'linux', distribution: id as LinuxDistribution } : { family: 'linux' };
+  return core<RemoteSystem | null>('parseSystem', output) ?? undefined;
 }
 
 interface ProbeBudget { deadline: number; bytes: number; exhausted: boolean }

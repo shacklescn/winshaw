@@ -1,9 +1,10 @@
+import { core, scanHeader } from './core';
 import { once } from 'node:events';
 import { open, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import { finished } from 'node:stream/promises';
-import { decodeHeader, Encoding, Frame, Receiver, ReceiverEvent, Sender, SenderEvent } from 'zmodem2';
+import { Frame, Receiver, ReceiverEvent, Sender, SenderEvent } from 'zmodem2';
 
 export interface DownloadTarget {
   stream: Writable;
@@ -23,26 +24,15 @@ const CANCEL = Buffer.concat([Buffer.alloc(8, 0x18), Buffer.alloc(8, 0x08)]);
 const CANCELLED = '传输已取消';
 
 export function transferName(remoteName: string): string {
-  const name = path.win32.basename(remoteName).replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '_').trim();
-  return !name || name === '.' || name === '..' ? 'download.bin' : name;
+  return core<string>('filename', path.win32.basename(remoteName));
 }
 
 /** Detect complete, CRC-checked ZHEX handshakes before any bytes reach the UTF-8 decoder. */
 export function findHandshake(bytes: Buffer) {
-  let start = bytes.indexOf(PREFIX);
-  while (start !== -1) {
-    const end = start + HEADER_LENGTH;
-    if (end > bytes.length) return { start };
-    try {
-      const { frame } = decodeHeader(Encoding.ZHEX, bytes.subarray(start + PREFIX.length, end));
-      if (frame === Frame.ZRINIT || frame === Frame.ZRQINIT) return { start, frame };
-    } catch { /* Ordinary terminal output can contain a similar prefix. */ }
-    start = bytes.indexOf(PREFIX, start + 1);
-  }
-  for (let n = Math.min(bytes.length, PREFIX.length - 1); n > 0; n--) {
-    if (bytes.subarray(-n).equals(PREFIX.subarray(0, n))) return { start: bytes.length - n };
-  }
-  return { start: bytes.length };
+  const start = scanHeader(bytes);
+  if (bytes.length - start < HEADER_LENGTH) return { start };
+  const frame = bytes[start + PREFIX.length + 1] === 0x31 ? Frame.ZRINIT : Frame.ZRQINIT;
+  return { start, frame };
 }
 
 // Older rz versions leave the PTY's VDISCARD (^O) and VLNEXT (^V) functions enabled.

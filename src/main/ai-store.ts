@@ -1,3 +1,4 @@
+import { core } from './core';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -12,13 +13,12 @@ const defaults: StoredConfig = { version: 1, provider: 'compatible', baseUrl: 'h
 const safeText = (value: unknown, max: number): value is string => typeof value === 'string' && value.length <= max && !/[\x00-\x1f\x7f]/.test(value);
 
 function normalize(input: AISaveConfig): Omit<StoredConfig, 'version' | 'encryptedApiKey'> {
-  if (!input || typeof input !== 'object' || !['compatible', 'ollama'].includes(input.provider)) throw new Error('AI 服务类型无效');
-  if (!safeText(input.baseUrl, 2048) || !input.baseUrl.trim() || /[?#]/.test(input.baseUrl)) throw new Error('AI 服务地址无效');
-  let url: URL;
-  try { url = new URL(input.baseUrl.trim()); } catch { throw new Error('AI 服务地址无效'); }
-  if (url.username || url.password || (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))) throw new Error('AI 服务地址必须使用 HTTPS 或本机 HTTP');
-  if (!safeText(input.model, 256)) throw new Error('AI 模型名称无效');
-  return { provider: input.provider, baseUrl: url.href.replace(/\/+$/, ''), model: input.model.trim() };
+  let url: URL | undefined;
+  try { url = new URL(input.baseUrl.trim()); } catch { /* Rust validates the parsed destination. */ }
+  return core('aiConfig', {
+    provider: input?.provider, baseUrl: input?.baseUrl, model: input?.model,
+    href: url?.href, host: url?.hostname, credentials: !!(url?.username || url?.password), protocol: url?.protocol
+  });
 }
 
 export class AIStore {
@@ -73,11 +73,8 @@ export class AIStore {
     await this.initialize();
     const config = normalize(input);
     if (input.apiKey !== undefined && !safeText(input.apiKey, 8192)) throw new Error('API 密钥无效');
-    if (input.clearApiKey !== undefined && typeof input.clearApiKey !== 'boolean') throw new Error('移除 API 密钥选项无效');
     const replacement = input.apiKey?.trim() || undefined;
-    if (replacement && input.clearApiKey) throw new Error('请指定新密钥或移除密钥');
-    const destinationChanged = config.provider !== this.state.provider || config.baseUrl !== this.state.baseUrl;
-    if (destinationChanged && this.state.encryptedApiKey && !replacement && !input.clearApiKey) throw new Error('更换服务地址或类型时，请提供新密钥或移除已有密钥');
+    core('aiRotate', {next:config,current:this.read(),replace:!!replacement,clear:input.clearApiKey});
     let encryptedApiKey = this.state.encryptedApiKey;
     let secret = this.secret;
     if (input.clearApiKey) { encryptedApiKey = undefined; secret = undefined; }

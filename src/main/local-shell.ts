@@ -1,3 +1,4 @@
+import { core, mouseReport } from './core';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -178,14 +179,14 @@ export class LocalShellService {
   }
   writeBinary(id: string, data: unknown): void {
     // Same constraint as SSH: only xterm's classic mouse reports (ESC [ M + three bytes).
-    if (typeof data !== 'string' || data.length !== 6 || !/^\x1b\[M[\x20-\xff][\x21-\xff]{2}$/.test(data)) return;
+    if (!mouseReport(data)) return;
     const entry = this.shells.get(id);
     if (!entry || entry.ended || entry.stdin.destroyed) return;
     if (!entry.zmodem?.intercept(data)) entry.stdin.write(Buffer.from(data, 'latin1'));
   }
   resize(id: string, cols: number, rows: number): void {
     const entry = this.shells.get(id);
-    if (!entry || entry.ended || !Number.isInteger(cols) || !Number.isInteger(rows) || cols < 1 || rows < 1 || cols > 1000 || rows > 1000) return;
+    if (!entry || entry.ended || !core<boolean>('geometry', [cols, rows])) return;
     entry.size = { cols, rows };
     this.applySize(entry);
   }

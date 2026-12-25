@@ -1,9 +1,9 @@
+import { core, flow } from './core';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { Transform, type Readable, type Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { AppEvent, FileEntry, FileLocation, TransferAction, TransferRequest, TransferTask } from '../shared/types';
-import { FileService, safeChildPath } from './files';
+import { FileService } from './files';
 
 interface Job {
   task: TransferTask;
@@ -33,9 +33,6 @@ export class TransferService {
 
   private sameEndpoint(a: FileLocation, b: FileLocation): boolean { return this.files.endpointKey(a) === this.files.endpointKey(b); }
   private same(a: FileLocation, b: FileLocation): boolean { return this.sameEndpoint(a, b) && a.path === b.path; }
-  private destinationsOverlap(a: FileLocation, b: FileLocation): boolean {
-    return this.sameEndpoint(a, b) && (a.path === b.path || a.path.startsWith(`${b.path.replace(/\/$/, '')}/`) || b.path.startsWith(`${a.path.replace(/\/$/, '')}/`));
-  }
 
   list(): TransferTask[] { return [...this.jobs.values()].map(job => snapshot(job.task)); }
   hasActive(): boolean { return [...this.jobs.values()].some(job => ['queued', 'running', 'paused'].includes(job.task.status)); }
@@ -43,35 +40,23 @@ export class TransferService {
 
   async enqueue(request: TransferRequest): Promise<TransferTask[]> {
     if (this.disposed) throw new Error('Transfer queue is closed');
-    if (!request || !['skip', 'overwrite', 'rename'].includes(request.conflict)) throw new Error('Invalid conflict policy');
+    if (!request) throw new Error('Invalid conflict policy');
     const source = this.files.normalize(request.source), destination = this.files.normalize(request.destination);
-    if (this.same(source, destination)) throw new Error('Source and destination are identical');
-    const root = await this.files.stat(source);
-    if (root.type === 'directory' && this.sameEndpoint(source, destination) && destination.path.startsWith(`${source.path.replace(/\/$/, '')}/`)) {
-      throw new Error('Cannot copy a directory into itself');
-    }
     const created: Job[] = [];
-    const expand = async (src: FileLocation, dest: FileLocation, metadata: FileEntry, parent?: string): Promise<void> => {
-      // Resolve renamed directory before expanding children so they use its final path.
-      if (metadata.type === 'directory' && request.conflict === 'rename' && await this.files.exists(dest)) dest = await this.unusedName(dest, created);
-      const task: TransferTask = {
-        source: src, destination: dest, conflict: request.conflict,
-        id: randomUUID(), name: path.posix.basename(src.path), status: metadata.type === 'symlink' ? 'skipped' : 'queued',
-        transferred: 0, total: metadata.type === 'file' ? metadata.size : 0, speed: 0, createdAt: Date.now(),
-        ...(metadata.type === 'symlink' ? { error: 'Skipped symlink: symbolic links are not followed', completedAt: Date.now() } : {}),
-      };
-      const job: Job = { task, kind: metadata.type, source: metadata, parent, owned: false, resume: false, restart: false };
-      created.push(job);
-      if (metadata.type === 'directory') {
-        const listing = await this.files.list(src);
-        for (const child of listing.entries) {
-          const sourcePath = safeChildPath(listing.path, child.name);
-          const destinationPath = safeChildPath(dest.path, child.name);
-          await expand({ ...src, path: sourcePath }, { ...dest, path: destinationPath }, child, task.id);
-        }
+    await flow('enqueue', {
+      source, destination, conflict: request.conflict, same: this.sameEndpoint(source, destination), now: Date.now()
+    }, async (op, arg) => {
+      if (this.disposed) throw new Error('Transfer queue is closed');
+      const location = arg as FileLocation;
+      switch (op) {
+        case 'stat': return this.files.stat(location);
+        case 'exists': return !!await this.files.exists(location);
+        case 'unused': return this.unusedName(location, created);
+        case 'stage': created.push(arg as Job); return;
+        case 'list': return this.files.list(location);
+        default: throw new Error('Invalid queue operation');
       }
-    };
-    await expand(source, destination, root);
+    });
     if (this.disposed) throw new Error('Transfer queue is closed');
     for (const job of created) { this.jobs.set(job.task.id, job); this.publish(job); }
     this.pump();
@@ -87,28 +72,49 @@ export class TransferService {
     throw new Error('No available rename destination');
   }
 
+  // Bound the amount of metadata sent across the Wasm boundary per decision.
+  // Include active writers and immediate parents even if they are outside this batch.
+  private *reservations() {
+    const pending = this.jobs.values();
+    while (this.active.size < 2 && !this.disposed) {
+      const batch = new Map<string, Job>();
+      for (const id of this.active) batch.set(id, this.jobs.get(id)!);
+      const candidates = new Set<string>();
+      let next: IteratorResult<Job>;
+      while (!(next = pending.next()).done) {
+        const job = next.value;
+        if (job.task.status !== 'queued' || this.rebinding.has(job.task.id)) continue;
+        const parent = job.parent && this.jobs.get(job.parent);
+        if (parent) batch.set(parent.task.id, parent);
+        batch.set(job.task.id, job);
+        candidates.add(job.task.id);
+        if (candidates.size >= 32) break;
+      }
+      if (!candidates.size) return;
+      const queue = Array.from(batch.values(), ({task,parent}) => ({
+        id: task.id, path: task.destination.path, status: task.status, parent,
+        endpoint: this.active.has(task.id) || candidates.has(task.id) ? this.files.endpointKey(task.destination) : undefined,
+        active: this.active.has(task.id), rebinding: !candidates.has(task.id)
+      }));
+      type Change = {id:string;status:'running'|'failed'|'skipped';error?:string};
+      yield* core<Change[]>('schedule', queue);
+      if (next.done) return;
+    }
+  }
+
   private pump(): void {
     if (this.disposed || this.pumpPending) return;
     this.pumpPending = true;
     queueMicrotask(() => {
       this.pumpPending = false;
       if (this.disposed) return;
-      for (const job of this.jobs.values()) {
-        if (this.active.size >= 2) break;
-        if (job.task.status !== 'queued' || this.active.has(job.task.id) || this.rebinding.has(job.task.id)) continue;
-        // Reserve destination paths before any asynchronous stat/open. Directory
-        // reservations also exclude descendants until their mkdir has settled.
-        if ([...this.active].some(id => {
-          const active = this.jobs.get(id);
-          return active && this.destinationsOverlap(active.task.destination, job.task.destination);
-        })) continue;
-        const parent = job.parent && this.jobs.get(job.parent);
-        if (parent && parent.task.status !== 'completed') {
-          if (['failed', 'cancelled', 'skipped'].includes(parent.task.status)) {
-            job.task.status = parent.task.status === 'skipped' ? 'skipped' : 'failed';
-            job.task.error = `Parent directory ${parent.task.status}: ${parent.task.destination.path}`;
-            job.task.completedAt = Date.now(); this.publish(job);
-          }
+      if (this.active.size >= 2) return;
+      for (const change of this.reservations()) {
+        const job = this.jobs.get(change.id);
+        if (!job || job.task.status !== 'queued' || this.rebinding.has(change.id) || this.disposed) continue;
+        if (change.status !== 'running') {
+          job.task.status = change.status; job.task.error = change.error;
+          job.task.completedAt = Date.now(); this.publish(job);
           continue;
         }
         this.active.add(job.task.id);
@@ -130,64 +136,59 @@ export class TransferService {
     const task = job.task;
     let openedThisRun = false;
     try {
-      const source = await this.files.stat(task.source); this.checkStopped(job);
-      if (source.type !== job.kind) throw new Error('Source file type changed');
-      if (job.resume && (source.size !== job.source.size || source.mtime !== job.source.mtime)) throw new Error('Source changed: retry a complete transfer / 源文件已改变');
-      if (job.restart) { job.source = source; task.total = source.type === 'file' ? source.size : 0; }
-      if (!job.resume && !job.restart && (source.size !== job.source.size || source.mtime !== job.source.mtime)) throw new Error('Source changed before transfer');
-      let target = await this.files.exists(task.destination); this.checkStopped(job);
-      if (job.kind === 'directory') {
-        if (target && target.type !== 'directory') {
-          if (task.conflict === 'skip') { this.skip(job, 'Destination exists'); return; }
-          throw new Error('Destination exists and is not a directory');
+      const plan = await flow<{action:string;reason?:string;size?:number}>('transfer', {
+        source:job.source, kind:job.kind, resume:job.resume, restart:job.restart, partial:job.partial,
+        owned:job.owned, conflict:task.conflict
+      }, async (op, arg) => {
+        this.checkStopped(job);
+        switch (op) {
+          case 'source': return this.files.stat(task.source);
+          case 'target': return this.files.exists(task.destination);
+          case 'destination': return this.files.stat(task.destination);
+          case 'restart':
+            job.source = arg as FileEntry;
+            task.total = job.source.type === 'file' ? job.source.size : 0;
+            return;
+          case 'mkdir': return this.files.mkdir(task.destination, true);
+          case 'invalidate': job.owned = false; job.partial = undefined; return;
+          case 'rename':
+            task.destination = await this.unusedName(task.destination);
+            job.owned = false; job.partial = undefined; this.publish(job);
+            return;
+          case 'identical': return this.same(task.source, task.destination);
+          case 'alias': return this.files.sameFile(task.source, task.destination);
+          case 'parent': return this.files.mkdir({ ...task.destination, path: path.posix.dirname(task.destination.path) }, true);
+          case 'pipe': {
+            const {offset, exclusive} = arg as {offset:number;exclusive:boolean};
+            task.transferred = offset;
+            const read = await this.files.readStream(task.source, offset);
+            // Ensure errors from the source are handled even if opening the target fails.
+            let write: Writable;
+            try { write = await this.files.writeStream(task.destination, offset, exclusive); }
+            catch (error) { read.destroy(); throw error; }
+            job.streams = [read, write];
+            this.checkStopped(job);
+            const started = Date.now(); let lastEmitted = 0; let first = true;
+            const meter = new Transform({ transform: (chunk: Buffer, _encoding, callback) => {
+              task.transferred += chunk.length;
+              const now = Date.now(); task.speed = Math.round((task.transferred - offset) * 1000 / Math.max(1, now - started));
+              if (first || now - lastEmitted >= 100) { first = false; lastEmitted = now; this.publish(job); }
+              callback(null, chunk);
+            } });
+            // Ownership begins only once the exclusive open succeeded, never merely from stat.
+            write.once('open', () => { openedThisRun = true; job.owned = true; });
+            await pipeline(read, meter, write, { signal: job.abort!.signal });
+            job.owned = true;
+            return task.transferred;
+          }
+          default: throw new Error('Invalid transfer operation');
         }
-        await this.files.mkdir(task.destination, true); this.checkStopped(job);
-        this.complete(job); return;
-      }
-      if (job.kind !== 'file') { this.skip(job, 'Skipped symlink'); return; }
-      let offset = 0;
-      if (job.resume) {
-        if (!job.owned || !job.partial || !target || target.type !== 'file' || target.size !== job.partial.size || target.mtime !== job.partial.mtime || target.size > source.size) {
-          job.owned = false; job.partial = undefined;
-          throw new Error('Partial destination changed or missing; retry a complete transfer');
-        }
-        offset = target.size;
-      } else if (target) {
-        if (task.conflict === 'skip' && !(job.restart && job.owned && job.partial && target.type === 'file' && target.size === job.partial.size && target.mtime === job.partial.mtime)) {
-          this.skip(job, 'Destination exists; default policy skips'); return;
-        }
-        const ownPartial = job.restart && job.owned && job.partial && target.type === 'file' && target.size === job.partial.size && target.mtime === job.partial.mtime;
-        if (task.conflict === 'rename' && !ownPartial) {
-          task.destination = await this.unusedName(task.destination); target = undefined; job.owned = false; job.partial = undefined; this.publish(job);
-        } else if (target.type !== 'file') throw new Error('Refusing to overwrite directory or symlink');
-      }
-      if (this.same(task.source, task.destination)) throw new Error('Source and destination are identical');
-      if (target && await this.files.sameFile(task.source, task.destination)) throw new Error('Source and destination refer to the same file');
-      await this.files.mkdir({ ...task.destination, path: path.posix.dirname(task.destination.path) }, true); this.checkStopped(job);
-      task.transferred = offset;
-      const read = await this.files.readStream(task.source, offset);
-      // Ensure errors from the source are handled even if opening the target fails.
-      let write: Writable;
-      try { write = await this.files.writeStream(task.destination, offset, !target && !offset); }
-      catch (error) { read.destroy(); throw error; }
-      job.streams = [read, write];
+      });
       this.checkStopped(job);
-      const started = Date.now(); let lastEmitted = 0; let first = true;
-      const meter = new Transform({ transform: (chunk: Buffer, _encoding, callback) => {
-        task.transferred += chunk.length;
-        const now = Date.now(); task.speed = Math.round((task.transferred - offset) * 1000 / Math.max(1, now - started));
-        if (first || now - lastEmitted >= 100) { first = false; lastEmitted = now; this.publish(job); }
-        callback(null, chunk);
-      } });
-      // Ownership begins only once the exclusive open succeeded, never merely from stat.
-      write.once('open', () => { openedThisRun = true; job.owned = true; });
-      await pipeline(read, meter, write, { signal: job.abort!.signal });
-      job.owned = true;
-      this.checkStopped(job);
-      const afterSource = await this.files.stat(task.source), afterTarget = await this.files.stat(task.destination); this.checkStopped(job);
-      if (afterSource.size !== source.size || afterSource.mtime !== source.mtime) throw new Error('Source changed during transfer');
-      if (afterTarget.type !== 'file' || afterTarget.size !== source.size || task.transferred !== source.size) throw new Error('Transfer size mismatch');
-      task.transferred = source.size; job.partial = undefined; job.resume = false; job.restart = false;
+      if (plan.action === 'skip') return this.skip(job, plan.reason!);
+      if (plan.action === 'complete') {
+        task.transferred = plan.size!; job.partial = undefined; job.resume = false; job.restart = false;
+      }
       this.complete(job);
     } catch (error) {
       for (const stream of job.streams ?? []) stream.destroy();
@@ -212,14 +213,17 @@ export class TransferService {
   async control(id: string, action: TransferAction): Promise<void> {
     const job = this.jobs.get(id);
     if (!job) throw new Error('Unknown transfer task');
-    if (!['pause', 'resume', 'cancel', 'retry', 'remove'].includes(action)) throw new Error('Invalid transfer action');
     const task = job.task;
-    if (action === 'pause' || action === 'cancel') {
-      if (!['queued', 'running', 'paused'].includes(task.status)) return;
-      task.status = action === 'pause' ? 'paused' : 'cancelled'; task.speed = 0;
-      if (action === 'cancel') task.completedAt = Date.now();
+    type Decision = {action:'stop';status:'paused'|'cancelled';cascade:boolean} | {action:'remove';cancel:boolean}
+      | {action:'queue';restart:boolean};
+    const decide = () => core<Decision|null>('control', {action,status:task.status,disposed:this.disposed});
+    const plan = decide();
+    if (!plan) return;
+    if (plan.action === 'stop') {
+      task.status = plan.status; task.speed = 0;
+      if (plan.cascade) task.completedAt = Date.now();
       job.abort?.abort(); this.publish(job);
-      if (action === 'cancel') {
+      if (plan.cascade) {
         // Keep cancelled children visible even when the parent row is removed.
         for (const child of this.jobs.values()) {
           let parent = child.parent;
@@ -231,20 +235,18 @@ export class TransferService {
         }
       }
       await job.settled;
-      if (action === 'cancel') await Promise.all([...this.jobs.values()].filter(child => child.task.status === 'cancelled').map(child => child.settled));
+      if (plan.cascade) await Promise.all([...this.jobs.values()].filter(child => child.task.status === 'cancelled').map(child => child.settled));
       this.pump();
       return;
     }
-    if (action === 'remove') {
-      if (['queued', 'running', 'paused'].includes(task.status)) await this.control(id, 'cancel');
+    if (plan.action === 'remove') {
+      if (plan.cancel) await this.control(id, 'cancel');
       this.jobs.delete(id); this.emit({ type: 'transfer-removed', id }); return;
     }
-    if (this.disposed) throw new Error('Transfer queue is closed');
-    if (action === 'resume' && task.status !== 'paused') return;
-    if (action === 'retry' && !['failed', 'cancelled', 'skipped'].includes(task.status)) return;
     await job.settled;
-    job.resume = action === 'resume' && job.owned;
-    job.restart = action === 'retry'; job.forcedError = undefined;
+    if (!this.jobs.has(id) || decide()?.action !== 'queue') return;
+    job.resume = !plan.restart && job.owned;
+    job.restart = plan.restart; job.forcedError = undefined;
     if (job.restart) task.transferred = 0;
     task.status = 'queued'; task.error = undefined; task.completedAt = undefined; this.publish(job); this.pump();
   }

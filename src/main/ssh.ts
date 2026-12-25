@@ -1,3 +1,4 @@
+import { core, flow, mouseReport } from './core';
 import ssh2, { type Client as SSHClient, type ClientChannel, type ConnectConfig, type SFTPWrapper } from 'ssh2';
 const { Client } = ssh2;
 import { randomUUID, createHash } from 'node:crypto';
@@ -66,21 +67,32 @@ export class SSHService {
     this.emit(entry);
     for (const value of [credentials.password, credentials.passphrase]) if (value) transport.secrets.add(value);
     try {
-      const jump = this.validate(session);
-      if (jump) {
-        const jumpCredentials = jumpCredentialsOverride ?? (jump.auth === 'key' && jump.savedKeyId ? {} : this.hooks.getCredentials(jump.id)) ?? {};
-        for (const value of [jumpCredentials.password, jumpCredentials.passphrase]) if (value) transport.secrets.add(value);
-        transport.jump = new Client(); transport.jump.on('error', () => {});
-        await this.openTransport(entry, transport.jump, jump, jumpCredentials);
-        const socket = await new Promise<ClientChannel>((resolve, reject) => transport.jump!.forwardOut('127.0.0.1', 0, session.host, session.port, (error, stream) => error ? reject(error) : resolve(stream)));
-        this.track(transport, socket);
-        await this.openTransport(entry, transport.client, session, credentials, socket);
-      } else await this.openTransport(entry, transport.client, session, credentials);
-      this.assertOpen(entry);
-      await this.openShell(entry);
-      await this.openTunnels(entry, session.tunnels);
-      this.assertOpen(entry);
-      this.status(entry, 'ready');
+      const jump = session.jumpSessionId ? this.hooks.resolveSession(session.jumpSessionId) : undefined;
+      const multi = Boolean(jump?.jumpSessionId && this.hooks.resolveSession(jump.jumpSessionId));
+      let socket: ClientChannel | undefined;
+      await flow('connect', { session, jump, multi }, async op => {
+        this.assertOpen(entry);
+        switch (op) {
+          case 'jump': {
+            if (!jump) throw new Error('Jump host session does not exist');
+            const auth = jumpCredentialsOverride ?? (jump.auth === 'key' && jump.savedKeyId ? {} : this.hooks.getCredentials(jump.id)) ?? {};
+            for (const value of [auth.password, auth.passphrase]) if (value) transport.secrets.add(value);
+            transport.jump = new Client(); transport.jump.on('error', () => {});
+            return this.openTransport(entry, transport.jump, jump, auth);
+          }
+          case 'forward':
+            socket = await new Promise<ClientChannel>((resolve, reject) =>
+              transport.jump!.forwardOut('127.0.0.1', 0, session.host, session.port, (error, stream) => error ? reject(error) : resolve(stream)));
+            this.assertOpen(entry);
+            this.track(transport, socket);
+            return;
+          case 'login': return this.openTransport(entry, transport.client, session, credentials, socket);
+          case 'shell': return this.openShell(entry);
+          case 'tunnels': return this.openTunnels(entry, session.tunnels);
+          case 'ready': return this.status(entry, 'ready');
+          default: throw new Error('Invalid SSH operation');
+        }
+      });
       this.detectRemoteSystem(transport, transport.client, session);
       if (jump && transport.jump) this.detectRemoteSystem(transport, transport.jump, jump);
       return { ...entry.info };
@@ -106,10 +118,12 @@ export class SSHService {
     this.connections.set(id, entry);
     this.emit(entry);
     try {
-      this.assertOpen(entry);
-      await this.openShell(entry);
-      this.assertOpen(entry);
-      this.status(entry, 'ready');
+      await flow('duplicate', {}, op => {
+        this.assertOpen(entry);
+        if (op === 'shell') return this.openShell(entry);
+        if (op === 'ready') return this.status(entry, 'ready');
+        throw new Error('Invalid channel operation');
+      });
       return { ...entry.info };
     } catch (error) {
       const message = this.safeError(entry.transport, error);
@@ -143,12 +157,12 @@ export class SSHService {
   }
   writeBinary(id: string, data: unknown): void {
     // xterm encodes classic mouse reports as ESC [ M followed by three single bytes.
-    if (typeof data !== 'string' || data.length !== 6 || !/^\x1b\[M[\x20-\xff][\x21-\xff]{2}$/.test(data)) return;
+    if (!mouseReport(data)) return;
     this.write(id, Buffer.from(data, 'latin1'));
   }
   resize(id: string, cols: number, rows: number): void {
     const entry = this.connections.get(id);
-    if (!entry || entry.ended || !Number.isInteger(cols) || !Number.isInteger(rows) || cols < 1 || rows < 1 || cols > 1000 || rows > 1000) return;
+    if (!entry || entry.ended || !core<boolean>('geometry', [cols, rows])) return;
     entry.geometry = { cols, rows };
     if (!entry.shell || entry.shell.destroyed || (entry.appliedGeometry?.cols === cols && entry.appliedGeometry.rows === rows)) return;
     entry.shell.setWindow(rows, cols, 0, 0);
@@ -185,25 +199,6 @@ export class SSHService {
   getLog(id: string): string { return this.connections.get(id)?.log ?? ''; }
   dispose(): void { for (const id of this.connections.keys()) this.disconnect(id); }
 
-  private validate(session: Session): Session | undefined {
-    const seen = new Set([session.id]);
-    let current = session, jump: Session | undefined;
-    while (current.jumpSessionId) {
-      if (seen.has(current.jumpSessionId)) throw new Error('Jump host cycle is not allowed');
-      seen.add(current.jumpSessionId);
-      const next = this.hooks.resolveSession(current.jumpSessionId);
-      if (!next) throw new Error('Jump host session does not exist');
-      if (jump) throw new Error('Only a single jump host is supported');
-      jump = next; current = next;
-    }
-    for (const target of [session, ...(jump ? [jump] : [])]) {
-      if (!target.host || !target.username || !Number.isInteger(target.port) || target.port < 1 || target.port > 65535) throw new Error('Invalid SSH host, username or port');
-      if (!Number.isFinite(target.keepalive) || target.keepalive < 0 || target.keepalive > 86400) throw new Error('Invalid keepalive interval');
-    }
-    for (const rule of session.tunnels) if (!['local', 'remote'].includes(rule.kind) || !rule.targetHost || !Number.isInteger(rule.bindPort) || rule.bindPort < 1 || rule.bindPort > 65535 || !Number.isInteger(rule.targetPort) || rule.targetPort < 1 || rule.targetPort > 65535) throw new Error('Invalid tunnel rule');
-    return jump;
-  }
-
   private async openTransport(entry: ActiveConnection, client: SSHClient, session: Session, credentials: Credentials, sock?: ClientChannel): Promise<void> {
     this.assertOpen(entry);
     const transport = entry.transport;
@@ -211,6 +206,8 @@ export class SSHService {
       host: session.host, port: session.port, username: session.username, sock,
       readyTimeout: 30000, keepaliveInterval: session.keepalive * 1000, keepaliveCountMax: 3,
       tryKeyboard: true,
+      authHandler: core<ConnectConfig['authHandler']>('auth', { auth: session.auth, saved: !!session.savedKeyId,
+        path: !!session.privateKeyPath, password: credentials.password !== undefined, agent: !!process.env.SSH_AUTH_SOCK }),
       hostVerifier: (key: Buffer, verify: (accepted: boolean) => void) => {
         const fingerprint = `SHA256:${createHash('sha256').update(key).digest('base64').replace(/=+$/, '')}`;
         void this.hooks.confirmHost({ host: session.host, port: session.port, fingerprint }).then(accepted => {
@@ -235,18 +232,13 @@ export class SSHService {
         transport.secrets.add(saved.privateKey);
         if (config.passphrase) transport.secrets.add(config.passphrase);
       } else {
-        if (!session.privateKeyPath) throw new Error('Select a private key file');
-        try { config.privateKey = await readFile(session.privateKeyPath); } catch { throw new Error('Unable to read private key file'); }
+        try { config.privateKey = await readFile(session.privateKeyPath!); } catch { throw new Error('Unable to read private key file'); }
         config.passphrase = credentials.passphrase;
       }
-      config.authHandler = ['publickey', 'keyboard-interactive'];
     } else if (session.auth === 'agent') {
-      if (!process.env.SSH_AUTH_SOCK) throw new Error('SSH agent is unavailable (SSH_AUTH_SOCK is not set)');
       config.agent = process.env.SSH_AUTH_SOCK;
-      config.authHandler = ['agent', 'keyboard-interactive'];
     } else {
       config.password = credentials.password;
-      config.authHandler = credentials.password === undefined ? ['keyboard-interactive'] : ['password', 'keyboard-interactive'];
     }
     this.assertOpen(entry);
     client.on('keyboard-interactive', (name, instructions, _lang, prompts, finish) => {

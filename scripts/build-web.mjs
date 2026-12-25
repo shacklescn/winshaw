@@ -1,3 +1,4 @@
+import { copyFileSync, mkdirSync } from 'node:fs';
 import { build } from 'esbuild';
 await build({
   entryPoints: ['src/server/index.ts'],
@@ -10,3 +11,5 @@ await build({
   external: ['ssh2'],
   sourcemap: true,
 });
+mkdirSync('dist/server', { recursive: true });
+copyFileSync('backend/pkg/winshaw_bg.wasm', 'dist/server/winshaw_bg.wasm');

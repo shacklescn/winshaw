@@ -1,3 +1,4 @@
+import { core } from './core';
 import { constants, closeSync, fchmodSync, mkdirSync, openSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -17,17 +18,8 @@ const MAX_VAULT_BYTES = 64 * 1024 * 1024;
 const MAX_CIPHERTEXT_BYTES = 4 * 1024 * 1024;
 const MAX_KEYS = 500;
 const MAX_PASSPHRASE = 65536;
-const validId = (value: unknown): value is string => typeof value === 'string' && /^[\w-]{1,128}$/.test(value) && !['__proto__', 'constructor', 'prototype'].includes(value);
-const validAlgorithm = (value: unknown): value is string => typeof value === 'string' && /^(ssh-rsa|ssh-ed25519|ecdsa-sha2-nistp(?:256|384|521))$/.test(value);
-const validFingerprint = (value: unknown): value is string => typeof value === 'string' && /^SHA256:[A-Za-z0-9+/]{43}$/.test(value);
 class FileLimitError extends Error {}
 
-function keyName(value: unknown): string {
-  if (typeof value !== 'string' || /[\x00-\x1f\x7f]/.test(value)) throw new Error('Key 名称无效');
-  const name = value.trim();
-  if (!name || name.length > 120) throw new Error('Key 名称须为 1–120 个字符');
-  return name;
-}
 function publicKey(key: StoredKey): SavedSSHKey {
   return { id: key.id, name: key.name, algorithm: key.algorithm, fingerprint: key.fingerprint, encrypted: key.encrypted, hasSavedPassphrase: key.hasSavedPassphrase, createdAt: key.createdAt };
 }
@@ -108,7 +100,7 @@ function inspectKey(text: string, passphrase?: string, allowLocked = false): { e
     const encrypted = withoutPassphrase instanceof Error && /encrypted|passphrase/i.test(withoutPassphrase.message);
     if (encrypted && !passphrase && allowLocked) return { encrypted: true };
     const parsed = encrypted && passphrase ? ssh2.utils.parseKey(text, passphrase) : withoutPassphrase;
-    if (parsed instanceof Error || !parsed || !parsed.isPrivateKey() || !validAlgorithm(parsed.type)) throw new Error();
+    if (parsed instanceof Error || !parsed || !parsed.isPrivateKey() || !core<boolean>('keyAlgorithm', parsed.type)) throw new Error();
     return { encrypted, parsed };
   } catch { throw new Error('私钥无效、格式不支持或口令不正确'); }
 }
@@ -132,14 +124,12 @@ export class SSHKeyStore {
       const input = JSON.parse(utf8(bytes));
       if (!input || input.version !== 1 || !Array.isArray(input.keys)) throw new Error();
       if (input.keys.length > MAX_KEYS) throw new FileLimitError();
-      const ids = new Set<string>(), names = new Set<string>();
       const keys: StoredKey[] = input.keys.map((key: StoredKey) => {
-        if (!key || !validId(key.id) || ids.has(key.id) || !validAlgorithm(key.algorithm) || !validFingerprint(key.fingerprint)
-          || typeof key.encrypted !== 'boolean' || typeof key.hasSavedPassphrase !== 'boolean' || (key.hasSavedPassphrase && !key.encrypted)
-          || !Number.isSafeInteger(key.createdAt) || key.createdAt <= 0 || keyName(key.name) !== key.name || names.has(key.name)
-          || typeof key.ciphertext !== 'string' || !key.ciphertext.length || key.ciphertext.length > Math.ceil(MAX_CIPHERTEXT_BYTES / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(key.ciphertext)) throw new Error();
-        ids.add(key.id); names.add(key.name); return { ...publicKey(key), ciphertext: key.ciphertext };
+        if (!key || typeof key.ciphertext !== 'string' || !key.ciphertext.length
+          || key.ciphertext.length > Math.ceil(MAX_CIPHERTEXT_BYTES / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(key.ciphertext)) throw new Error();
+        return { ...publicKey(key), ciphertext: key.ciphertext };
       });
+      core('loadKeys', keys.map(publicKey));
       this.state = { version: 1, keys };
     } catch (error) {
       if (error instanceof FileLimitError) throw new Error('SSH Key 数量超限');
@@ -149,10 +139,7 @@ export class SSHKeyStore {
   list(): SavedSSHKey[] { return this.state.keys.map(publicKey); }
   get(id: string): SavedSSHKey | undefined { const key = this.state.keys.find(key => key.id === id); return key ? publicKey(key) : undefined; }
   private entry(id: string): StoredKey {
-    if (!validId(id)) throw new Error('SSH Key ID 无效');
-    const key = this.state.keys.find(key => key.id === id);
-    if (!key) throw new Error('SSH Key 不存在，请重新选择');
-    return key;
+    return this.state.keys[core<number>('keyIndex', {keys:this.list(),id})];
   }
   private enqueue<T>(operation: () => T | Promise<T>): Promise<T> {
     const pending = this.writes.then(async () => { await this.initialize(); return operation(); });
@@ -169,9 +156,7 @@ export class SSHKeyStore {
     const snapshot = input && typeof input === 'object' ? { ...input, source: input.source && typeof input.source === 'object' ? { ...input.source } : input.source } : input;
     return this.enqueue(async () => {
       if (!snapshot || typeof snapshot !== 'object') throw new Error('Key 导入参数无效');
-      const name = keyName(snapshot.name);
-      if (this.state.keys.some(key => key.name === name)) throw new Error('该 Key 名称已存在');
-      if (this.state.keys.length >= MAX_KEYS) throw new Error('最多保存 500 个 SSH Key');
+      const name = core<string>('keyName', {keys:this.list(),name:snapshot.name});
       if (snapshot.passphrase !== undefined && (typeof snapshot.passphrase !== 'string' || snapshot.passphrase.length > MAX_PASSPHRASE)) throw new Error('私钥口令不能超过 65536 个字符');
       if (snapshot.rememberPassphrase !== undefined && typeof snapshot.rememberPassphrase !== 'boolean') throw new Error('保存口令选项无效');
       let text: string;
@@ -181,8 +166,10 @@ export class SSHKeyStore {
         catch (error) { if (error instanceof FileLimitError) throw new Error('私钥文件不能超过 1 MiB'); throw new Error('无法读取私钥，请选择有效的 UTF-8 私钥文件'); }
       } else throw new Error('请选择私钥文件或粘贴私钥内容');
       const inspected = inspectKey(text, snapshot.passphrase), parsed = inspected.parsed!;
-      const savedPassphrase = inspected.encrypted && snapshot.rememberPassphrase === true ? snapshot.passphrase : undefined;
-      const key: SavedSSHKey = { id: randomUUID(), name, algorithm: parsed.type, fingerprint: fingerprint(parsed), encrypted: inspected.encrypted, hasSavedPassphrase: savedPassphrase !== undefined, createdAt: Date.now() };
+      const key = core<SavedSSHKey>('createKey', { keys:this.list(), name, algorithm:parsed.type,
+        fingerprint:fingerprint(parsed), encrypted:inspected.encrypted, remember:snapshot.rememberPassphrase,
+        hasPhrase:snapshot.passphrase !== undefined, now:Date.now() });
+      const savedPassphrase = key.hasSavedPassphrase ? snapshot.passphrase : undefined;
       const payload: KeyPayload = { version: 1, id: key.id, algorithm: key.algorithm, fingerprint: key.fingerprint, encrypted: key.encrypted, createdAt: key.createdAt, privateKey: text, passphrase: savedPassphrase };
       let ciphertext: string;
       try {
@@ -195,8 +182,7 @@ export class SSHKeyStore {
   }
   rename(id: string, input: string): Promise<SavedSSHKey> {
     return this.enqueue(() => {
-      const current = this.entry(id), name = keyName(input);
-      if (this.state.keys.some(key => key.id !== id && key.name === name)) throw new Error('该 Key 名称已存在');
+      const current = this.entry(id), name = core<string>('keyName', {keys:this.list(),id,name:input});
       const renamed = { ...current, name }; this.commit(this.state.keys.map(key => key.id === id ? renamed : key)); return publicKey(renamed);
     });
   }
@@ -217,8 +203,10 @@ export class SSHKeyStore {
       const plaintext = await this.codec.decrypt(Buffer.from(key.ciphertext, 'base64'));
       if (typeof plaintext !== 'string' || Buffer.byteLength(plaintext) > MAX_CIPHERTEXT_BYTES) throw new Error();
       const payload = JSON.parse(plaintext) as KeyPayload;
-      if (!payload || payload.version !== 1 || payload.id !== key.id || payload.algorithm !== key.algorithm || payload.fingerprint !== key.fingerprint || payload.encrypted !== key.encrypted || payload.createdAt !== key.createdAt
-        || typeof payload.privateKey !== 'string' || (payload.passphrase !== undefined && (typeof payload.passphrase !== 'string' || payload.passphrase.length > MAX_PASSPHRASE)) || (payload.passphrase !== undefined) !== key.hasSavedPassphrase) throw new Error();
+      const { version, algorithm, fingerprint: recorded, encrypted, createdAt, passphrase } = payload;
+      core('keyBinding', {key: publicKey(key), metadata: {version, id:payload.id, algorithm, fingerprint:recorded,
+        encrypted, createdAt, hasPhrase:passphrase !== undefined}});
+      if (typeof payload.privateKey !== 'string' || (passphrase !== undefined && (typeof passphrase !== 'string' || passphrase.length > MAX_PASSPHRASE))) throw new Error();
       const inspected = inspectKey(payload.privateKey, payload.passphrase, key.encrypted && !key.hasSavedPassphrase);
       if (inspected.encrypted !== key.encrypted || (inspected.parsed && (inspected.parsed.type !== key.algorithm || fingerprint(inspected.parsed) !== key.fingerprint))) throw new Error();
       return { privateKey: payload.privateKey, passphrase: payload.passphrase };

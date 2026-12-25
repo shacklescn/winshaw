@@ -1,4 +1,22 @@
-# syntax=docker/dockerfile:1
+# Rust is a build dependency only. The nodejs Wasm target is identical for both runtime CPUs.
+FROM --platform=$BUILDPLATFORM rust:1.91.1-bookworm AS core
+ARG BUILDARCH
+WORKDIR /core
+RUN rustup target add wasm32-unknown-unknown
+RUN set -eu; case "$BUILDARCH" in \
+    amd64) arch=x86_64; sha=b391448c4926ac4b11425a6752484d85164e72489d97804461d5e868c643b88a ;; \
+    arm64) arch=aarch64; sha=26bec5b1e7ba80e0fd65e5d9f4c88c304f04d9c08d2a4da32ab31af8e2fee8eb ;; \
+    *) exit 1 ;; esac; \
+    name=wasm-bindgen-0.2.105-$arch-unknown-linux-musl; \
+    curl -fsSL --retry 3 "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.105/$name.tar.gz" -o cli.tar.gz; \
+    echo "$sha  cli.tar.gz" | sha256sum -c -; \
+    tar -xzf cli.tar.gz --strip-components=1 -C /usr/local/bin "$name/wasm-bindgen"
+COPY backend/Cargo.toml backend/Cargo.lock ./
+RUN mkdir src && touch src/lib.rs && cargo fetch --locked
+COPY backend/src ./src
+RUN cargo build --release --locked --target wasm32-unknown-unknown \
+    && wasm-bindgen --target nodejs --out-dir pkg --out-name winshaw target/wasm32-unknown-unknown/release/winshaw_core.wasm \
+    && echo '{"type":"commonjs"}' > pkg/package.json
 
 # Build frontend and server bundle natively on the build host for fast cross-builds (e.g. arm64 Mac -> linux/amd64).
 FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS builder
@@ -15,7 +33,8 @@ COPY index.html tsconfig.json vite.config.ts ./
 COPY public ./public
 COPY scripts/build-web.mjs ./scripts/build-web.mjs
 COPY src ./src
-RUN pnpm run build:web
+COPY --from=core /core/pkg ./backend/pkg
+RUN pnpm exec vite build && node scripts/build-web.mjs
 
 # Runtime dependencies are pure JavaScript (ssh2 without optional native builds; excludes Electron and Playwright).
 FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS deps

@@ -349,3 +349,16 @@ test('failed tasks rebind to a new live SSH connection without automatically ret
   assert.ok(requestedIds.includes('new-live-id'));
   assert.deepEqual(await readFile(path.join(server.root, 'reconnected.bin')), bytes);
 });
+
+test('a multi-batch directory queue preserves ordering and delivers every file after a root rename', async t => {
+  const {root,queue} = await fixture(t);
+  const src = path.join(root,'source'), dest = path.join(root,'copy');
+  await Promise.all([mkdir(src),mkdir(dest)]);
+  const names = Array.from({length:70},(_,i)=>'测试-'+i+'.txt');
+  await Promise.all(names.map(name=>writeFile(path.join(src,name),name)));
+  await queue.enqueue({source:local(src),destination:local(dest),conflict:'rename'});
+  await finished(queue);
+  assert.equal(queue.list().length,names.length+1);
+  assert.ok(queue.list().every(job=>job.status==='completed'));
+  for(const name of names) assert.equal(await readFile(path.join(dest+' (1)',name),'utf8'),name);
+});

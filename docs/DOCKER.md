@@ -1,6 +1,6 @@
 # Winshaw 容器化与浏览器端部署指南
 
-在 `feat/docker-web` 分支上，Winshaw 可以作为独立 Docker 容器运行，并通过任意现代浏览器访问，功能与 macOS 桌面端保持一致：
+本分支的 [Rust 预览版](RUST.md) 提供 AMD64 和 ARM64 镜像。Winshaw 可以作为独立 Docker 容器运行，并通过任意现代浏览器访问，功能与 macOS 桌面端保持一致：
 
 - 多标签 SSH2 终端、拖拽排序、双终端分屏、显式广播、命令片段、终端搜索、字号/滚轮与主题设置
 - 点击标签栏 `+` 新建容器本地 `bash` 终端，支持自适应窗口尺寸与退出清理
@@ -13,7 +13,7 @@
 
 ## 在浏览器内使用 lrzsz
 
-0.4.6 镜像包含 lrzsz，支持容器本地终端。使用 SSH 时，对应命令需要安装在远端主机上。
+本版镜像包含 lrzsz，支持容器本地终端。使用 SSH 时，对应命令需要安装在远端主机上。
 
 - 在远端输入 `sz /path/to/file.jar`，核对会话名和文件名，点击「下载文件」保存到浏览器。多文件逐一确认，下载链接仅对本次请求有效。
 - 执行 `rz` 后点击「选择文件」可多选上传。单个文件最多 512 MiB。浏览器会先上传到容器的临时目录，传输结束或取消后自动清理。
@@ -38,22 +38,21 @@ open http://127.0.0.1:3000
 ```bash
 # 构建并加载到本地 Docker（linux/amd64）
 docker buildx build --platform linux/amd64 \
-  -t winshaw-web:0.4.6-amd64 \
-  -t winshaw-web:latest \
+  -t winshaw-web:0.4.7-rust.1-amd64 \
   --load .
 
 # 核对镜像架构（应输出 linux/amd64）
-docker image inspect winshaw-web:0.4.6-amd64 --format '{{.Os}}/{{.Architecture}}'
+docker image inspect winshaw-web:0.4.7-rust.1-amd64 --format '{{.Os}}/{{.Architecture}}'
 
 # 如需拷贝到离线 / x86 Linux 服务器导入运行：
-docker save winshaw-web:0.4.6-amd64 | gzip -c > release/winshaw-web-0.4.6-linux-amd64.tar.gz
+docker save winshaw-web:0.4.7-rust.1-amd64 | gzip -c > release/winshaw-web-0.4.7-rust.1-linux-amd64.tar.gz
 # 在目标 x86 服务器上加载并启动：
-# gunzip -c winshaw-web-0.4.6-linux-amd64.tar.gz | docker load
+# gunzip -c winshaw-web-0.4.7-rust.1-linux-amd64.tar.gz | docker load
 docker run -d --name winshaw-web \
   -p 3000:3000 \
   -e WINSHAW_PASSWORD='your-strong-password' \
   -v winshaw-data:/data \
-  winshaw-web:0.4.6-amd64
+  winshaw-web:0.4.7-rust.1-amd64
 ```
 
 如需将宿主机目录挂载为文件工作区的「容器本地」根目录，可附加挂载 `-v /path/on/host:/data/workspace`。

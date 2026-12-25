@@ -3,7 +3,7 @@ import {mkdtemp,readFile,rename,rm,writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
-import ssh2 from 'ssh2';
+import {sessionHost} from './session-host';
 import {Store} from './store';
 import {desktopZmodem} from './zmodem-desktop';
 import {SSHService} from './ssh';
@@ -16,7 +16,7 @@ import {AIStore} from './ai-store';
 import {AIService} from './ai';
 import {SSHKeyStore} from './key-store';
 import {confirmHostKey} from './host-trust';
-import type {AppEvent,Credentials,Session} from '../shared/types';
+import type {AppEvent,Session} from '../shared/types';
 
 app.setName('winshaw');
 if(process.env.WINSHAW_DATA_DIR)app.setPath('userData',process.env.WINSHAW_DATA_DIR);
@@ -27,41 +27,12 @@ let store:Store,ssh:SSHService,local:LocalShellService,files:FileService,transfe
 let aiStore:AIStore,ai:AIService,aiConfigError:string|undefined;
 let keyStore:SSHKeyStore,keyStoreError:string|undefined;
 let exitRequested=false,closeApproved=false,closePromptOpen=false;
-const connectionIdentities=new Map<string,string>();
+let sessions:ReturnType<typeof sessionHost>;
 const emit=(event:AppEvent)=>{if(window&&!window.isDestroyed())window.webContents.send('winshaw:event',event);};
 const changed=()=>{const state=store.read();emit({type:'state',state});return state;};
 function savedKey(id:string){if(keyStoreError)throw new Error(keyStoreError);const key=keyStore.get(id);if(!key)throw new Error('引用的 SSH Key 不存在，请在会话中重新选择。');return key;}
-function validateCredentials(value:unknown):Credentials|undefined{
-  if(value===undefined||value===null)return undefined;
-  if(typeof value!=='object')throw new Error('认证资料无效');
-  const c=value as Credentials;
-  if((c.password!==undefined&&(typeof c.password!=='string'||c.password.length>65536))||(c.passphrase!==undefined&&(typeof c.passphrase!=='string'||c.passphrase.length>65536)))throw new Error('认证资料无效');
-  return {password:c.password,passphrase:c.passphrase,remember:c.remember===true};
-}
-async function prepareCredentials(session:Session,credentials:Credentials,label='连接'):Promise<Credentials>{
-  const c={...credentials};
-  if(session.auth==='password'&&c.password===undefined){
-    const answer=await promptAuthentication(window!,{name:`${label} · ${session.name}`,instructions:`${session.username}@${session.host}:${session.port}`,prompts:[{prompt:'登录密码（仅本次使用）',echo:false}]});
-    if(!answer)throw new Error('认证已取消');c.password=answer[0];
-  }
-  if(session.auth==='key'&&session.savedKeyId){
-    const key=savedKey(session.savedKeyId);
-    if(key.encrypted&&!key.hasSavedPassphrase&&c.passphrase===undefined){
-      const answer=await promptAuthentication(window!,{name:`解锁 SSH Key · ${session.name}`,instructions:`${key.name}\n${key.fingerprint}`,prompts:[{prompt:'私钥口令（仅本次使用）',echo:false}]});
-      if(!answer)throw new Error('认证已取消');c.passphrase=answer[0];
-    }
-  }else if(session.auth==='key'&&session.privateKeyPath&&!c.passphrase){
-    const parsed=ssh2.utils.parseKey(await readFile(session.privateKeyPath));
-    if(parsed instanceof Error&&/encrypted|passphrase/i.test(parsed.message)){
-      const answer=await promptAuthentication(window!,{name:`解锁私钥 · ${session.name}`,instructions:session.privateKeyPath,prompts:[{prompt:'私钥口令',echo:false}]});
-      if(!answer)throw new Error('认证已取消');c.passphrase=answer[0];
-    }
-  }
-  return c;
-}
 function initializeServices(){
   ai=new AIService(aiStore);
-  connectionIdentities.clear();
   const zmodem = desktopZmodem(() => window);
   ssh=new SSHService({
     zmodem,
@@ -74,6 +45,7 @@ function initializeServices(){
   });
   local=new LocalShellService(emit, { zmodem });
   files=new FileService(id=>ssh.getSFTP(id),id=>ssh.endpointIdentity(id));transfers=new TransferService(files,emit);
+  sessions=sessionHost({store,ssh,transfers,changed,savedKey,ask:prompt=>window?promptAuthentication(window,prompt):Promise.resolve(null)});
 }
 function validSender(event:Electron.IpcMainInvokeEvent|Electron.IpcMainEvent){return !!window&&event.sender===window.webContents&&event.senderFrame===window.webContents.mainFrame&&isTrustedRenderer(event.senderFrame.url,development);}
 function handle(method:string,callback:(...args:any[])=>any){ipcMain.handle(`winshaw:${method}`,async(event,...args)=>{if(!validSender(event))throw new Error('禁止未授权页面访问');return callback(...args);});}
@@ -82,7 +54,7 @@ function setupIPC(){
   handle('listSSHKeys',()=>{assertKeyStore();return keyStore.list();});
   handle('importSSHKey',input=>{assertKeyStore();return keyStore.import(input);});
   handle('renameSSHKey',(id:string,name:string)=>{assertKeyStore();return keyStore.rename(id,name);});
-  handle('deleteSSHKey',(id:string)=>{assertKeyStore();return keyStore.remove(id,()=>{const used=store.read().sessions.filter(session=>session.savedKeyId===id);if(used.length)throw new Error(`该 Key 被 ${used.length} 个会话引用，请先在这些会话中更换 Key。`);});});
+  handle('deleteSSHKey',(id:string)=>{assertKeyStore();return keyStore.remove(id,()=>sessions.assertUnused(id));});
   handle('exportSSHKey',async(id:string)=>{const key=savedKey(id);const name=key.name.replace(/[\\/:\x00-\x1f\x7f]/g,'_');const result=await dialog.showSaveDialog(window!,{title:'导出 SSH 私钥（不包含另存的口令）',defaultPath:`${name}.key`});if(result.canceled||!result.filePath)return false;await keyStore.export(id,result.filePath);return true;});
   const assertAIConfig=()=>{if(aiConfigError)throw new Error(aiConfigError);};
   handle('aiConfig',()=>{assertAIConfig();return aiStore.read();});
@@ -90,7 +62,7 @@ function setupIPC(){
   handle('askAI',request=>{assertAIConfig();return ai.ask(request);});
   handle('cancelAI',id=>{if(typeof id==='string')ai.cancel(id);});
   handle('bootstrap',()=>({state:store.read(),home:homedir(),platform:process.platform,version:app.getVersion(),connections:[...ssh.list(),...local.list()],transfers:transfers.list()}));
-  handle('saveSession',async(session:Session,credentials:unknown)=>{const c=validateCredentials(credentials);if(session?.auth==='key'&&session.savedKeyId)savedKey(session.savedKeyId);const saved=store.saveSession(session);if(c&&!saved.savedKeyId)await store.setCredentials(saved.id,c);ssh.syncSessionName(saved.id,saved.name);changed();return store.findSession(saved.id);});
+  handle('saveSession',(session:Session,credentials:unknown)=>sessions.save(session,credentials));
   handle('deleteSession',(id:string)=>{store.deleteSession(id);changed();});
   handle('createGroup',(name:string)=>{store.createGroup(name);return changed();});
   handle('renameGroup',(name:string,nextName:string)=>{store.renameGroup(name,nextName);return changed();});
@@ -119,22 +91,9 @@ function setupIPC(){
     }
     return true;
   });
-  handle('connect',async(id:string,input:unknown)=>{
-    const s=store.findSession(id);if(!s)throw new Error('会话不存在');
-    let jumpCredentials:Credentials|undefined;
-    try{
-      if(s.jumpSessionId){const jump=store.findSession(s.jumpSessionId);if(jump)jumpCredentials=await prepareCredentials(jump,jump.savedKeyId?{}:store.getCredentials(jump.id)||{},'跳板认证');}
-      const c=await prepareCredentials(s,{...(s.savedKeyId?{}:store.getCredentials(id)),...validateCredentials(input)});
-      const connection=await ssh.connect(s,c,jumpCredentials);
-      const identity=JSON.stringify([s.id,s.host,s.port,s.username]);
-      const previous=ssh.list().filter(item=>item.id!==connection.id&&['failed','disconnected'].includes(item.status));
-      for(const old of previous)if(connectionIdentities.get(old.id)===identity)await transfers.rebindConnection(old.id,connection.id);
-      connectionIdentities.set(connection.id,identity);
-      store.markConnected(s.id);if(c.remember!==undefined&&!s.savedKeyId)await store.setCredentials(id,c);changed();return connection;
-    }finally{jumpCredentials=undefined;}
-  });
+  handle('connect',(id:string,input:unknown)=>sessions.connect(id,input));
   handle('disconnect',(id:string)=>local.has(id)?local.disconnect(id):ssh.disconnect(id));
-  handle('duplicateSSHChannel',async(id:string)=>{if(typeof id!=='string')throw new Error('无效的连接标识');const connection=await ssh.duplicateChannel(id);const identity=connectionIdentities.get(id);if(identity)connectionIdentities.set(connection.id,identity);return connection;});
+  handle('duplicateSSHChannel',(id:string)=>sessions.duplicate(id));
   handle('openLocalShell',()=>local.open());
   ipcMain.on('winshaw:terminalWrite',(event,id,data)=>{if(validSender(event)&&typeof id==='string'&&typeof data==='string'&&data.length<=1024*1024){if(local.has(id))local.write(id,data);else ssh.write(id,data);}});
   ipcMain.on('winshaw:terminalWriteBinary',(event,id,data)=>{if(validSender(event)&&typeof id==='string'){if(local.has(id))local.writeBinary(id,data);else ssh.writeBinary(id,data);}});

@@ -10,3 +10,6 @@ tests
 .superpowers
 *.log
 *.dmg
+
+backend/target
+backend/pkg
