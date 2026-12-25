@@ -8,7 +8,8 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { _electron as electron } from 'playwright';
 
-const old = '0.4.6';
+const old = process.env.WINSHAW_BASE_VERSION || '0.4.6';
+assert.match(old, /^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/);
 const {version} = JSON.parse(await readFile('package.json','utf8'));
 const password = randomBytes(24).toString('hex');
 const privateKey = generateKeyPairSync('ec', {namedCurve:'prime256v1'}).privateKey.export({type:'sec1',format:'pem'}).toString();
@@ -57,7 +58,8 @@ function docker(...args) {
   return execFileSync('docker',args,{encoding:'utf8',env:{...process.env,WINSHAW_PASSWORD:password}}).trim();
 }
 async function container(volume,release,step) {
-  const image=release===old ? (process.env.WINSHAW_BASE_IMAGE || 'qinwenxiang/winshaw:0.4.6') : 'winshaw-web:'+version;
+  const baseline = old === '0.4.6' ? 'qinwenxiang/winshaw:0.4.6' : 'winshaw-web:'+old;
+  const image=release===old ? (process.env.WINSHAW_BASE_IMAGE || baseline) : 'winshaw-web:'+version;
   const id=docker('run','--pull=never','--rm','-d','--platform',step===1?'linux/amd64':'linux/arm64',
     '-v',volume+':/data','-p','127.0.0.1::3000','-e','WINSHAW_PASSWORD',image);
   try {

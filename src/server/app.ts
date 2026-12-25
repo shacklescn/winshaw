@@ -69,7 +69,7 @@ function readPackageVersion(): string {
       }
     } catch { /* Try next path. */ }
   }
-  return '0.4.7-rust.1';
+  return '0.4.7';
 }
 
 function parseCookies(header: string | undefined): Record<string, string> {

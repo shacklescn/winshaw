@@ -1,6 +1,6 @@
 [package]
 name = "winshaw-core"
-version = "0.4.7-rust.1"
+version = "0.4.7"
 edition = "2021"
 rust-version = "1.91"
 publish = false

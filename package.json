@@ -1,6 +1,6 @@
 {
   "name": "winshaw",
-  "version": "0.4.7-rust.1",
+  "version": "0.4.7",
   "description": "SSH terminal and SFTP workspace for macOS",
   "private": true,
   "type": "module",
@@ -16,8 +16,8 @@
     "start:web": "node dist/server/index.cjs",
     "test:web:lrzsz": "node scripts/build-core.mjs && node --import tsx scripts/web-lrzsz.mjs",
     "test:web": "node scripts/build-core.mjs && node --import tsx scripts/web-e2e.mjs",
-    "docker:build:x86": "docker buildx build --platform linux/amd64 -t winshaw-web:0.4.7-rust.1-amd64 --load .",
-    "docker:save:x86": "mkdir -p release && docker save winshaw-web:0.4.7-rust.1-amd64 | gzip -c > release/winshaw-web-0.4.7-rust.1-linux-amd64.tar.gz",
+    "docker:build:x86": "docker buildx build --platform linux/amd64 -t winshaw-web:0.4.7-amd64 --load .",
+    "docker:save:x86": "mkdir -p release && docker save winshaw-web:0.4.7-amd64 | gzip -c > release/winshaw-web-0.4.7-linux-amd64.tar.gz",
     "typecheck": "node scripts/build-core.mjs && tsc --noEmit",
     "test": "node scripts/build-core.mjs --test && tsx --test tests/*.test.ts",
     "test:ui": "node --import tsx scripts/ui-regressions.mjs",

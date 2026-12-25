@@ -34,7 +34,7 @@ COPY public ./public
 COPY scripts/build-web.mjs ./scripts/build-web.mjs
 COPY src ./src
 COPY --from=core /core/pkg ./backend/pkg
-RUN pnpm exec vite build && node scripts/build-web.mjs
+RUN pnpm exec vite build && node scripts/build-web.mjs && rm -f dist/server/*.map
 
 # Runtime dependencies are pure JavaScript (ssh2 without optional native builds; excludes Electron and Playwright).
 FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS deps

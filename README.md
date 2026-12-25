@@ -1,16 +1,16 @@
 # winshaw
 
-macOS 上的 SSH 终端、SFTP 文件工作区与 AI 助手。**0.4.6** 新增终端内的 lrzsz 双向传输，可直接执行 `sz` 下载和 `rz` 上传文件。
+**winshaw 0.4.7 正式版** 提供 macOS 和浏览器端 SSH 终端、SFTP 文件工作区与 AI 助手。两个版本共用 Rust 后端核心，保留 0.4.6 的界面、快捷键和配置格式，支持在终端执行 `sz` 下载和 `rz` 上传文件。
 
-当前分支为 **0.4.7-rust.1 预览版**。Mac 和 Web 共享 Rust 后端核心。参阅 [Rust 构建、试用与回退指南](docs/RUST.md)。
+[0.4.7 发布页](https://github.com/shacklescn/winshaw/releases/tag/v0.4.7) · [Docker Hub 镜像](https://hub.docker.com/r/qinwenxiang/winshaw/tags) · [升级与回退指南](docs/RUST.md) · [验证记录](docs/VALIDATION-0.4.7.md)
 
 ## 运行
 
 - 下载：[GitHub Releases 安装包](https://github.com/shacklescn/winshaw/releases/latest)。
-- 容器 / 浏览器部署：参见 [Docker 部署指南](docs/DOCKER.md)（`docker compose up -d --build`）。
+- 容器 / 浏览器部署：参见 [Docker 部署指南](docs/DOCKER.md)（`docker pull qinwenxiang/winshaw:0.4.7`）。
 - 系统：macOS 13 或以上，Apple Silicon（M 系列）。当前在本机 arm64 系统构建和验证；尚未在所有最低版本系统上实测。
-- 应用构建路径：`release/0.4.7-rust.1/mac-arm64/winshaw.app`。
-- 预览版安装镜像为 `release/winshaw-0.4.7-rust.1-arm64.dmg`。打开镜像，将 winshaw 拖入「应用程序」。[0.4.6 验证记录](docs/VALIDATION-0.4.6.md)
+- 应用构建路径：`release/0.4.7/mac-arm64/winshaw.app`。
+- 安装镜像为 `release/winshaw-0.4.7-arm64.dmg`。打开镜像，将 winshaw 拖入「应用程序」。
 - 不需要另外安装 Node.js、Python 或 Xcode 即可运行打包应用。
 - 当前安装包使用本机临时签名，尚无 Apple 公证。确认来自本仓库 Releases 后，如首次打开提示“Apple 无法验证”，可到「系统设置 → 隐私与安全性」对 winshaw 选择「仍要打开」。[Apple 官方说明](https://support.apple.com/zh-cn/102445)
 
