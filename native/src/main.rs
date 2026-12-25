@@ -99,7 +99,7 @@ fn main() -> Result<()> {
         .with_inner_size([1320., 860.])
         .with_min_inner_size([1060., 700.]);
     eframe::run_native(
-        "winshaw Rust",
+        "winshaw",
         eframe::NativeOptions {
             viewport,
             ..Default::default()

@@ -32,8 +32,16 @@ fn bundle() -> Result<()> {
         "winshaw",
         "--release",
     ]))?;
-    let dir = Path::new("release/rust");
-    let bundle = dir.join("winshaw Rust.app");
+    let version = env!("CARGO_PKG_VERSION");
+    let arch = match env::consts::ARCH {
+        "aarch64" => "arm64",
+        other => other,
+    };
+    let dir = Path::new("release");
+    let bundle = dir
+        .join(version)
+        .join(format!("mac-{arch}"))
+        .join("winshaw.app");
     let root = bundle.join("Contents");
     fs::create_dir_all(root.join("MacOS"))?;
     fs::create_dir_all(root.join("Resources"))?;
@@ -50,19 +58,18 @@ fn bundle() -> Result<()> {
                 .join(Path::new(f).file_name().unwrap()),
         )?;
     }
-    let version = env!("CARGO_PKG_VERSION");
     fs::write(
         root.join("Info.plist"),
         format!(
             r#"<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
-<key>CFBundleName</key><string>winshaw Rust</string>
+<key>CFBundleName</key><string>winshaw</string>
 <key>CFBundleIdentifier</key><string>com.winshaw.native</string>
 <key>CFBundleExecutable</key><string>winshaw</string>
 <key>CFBundleIconFile</key><string>icon.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleVersion</key><string>{version}</string>
 <key>CFBundleShortVersionString</key><string>{version}</string>
 </dict></plist>"#
         ),
@@ -73,13 +80,13 @@ fn bundle() -> Result<()> {
     run(Command::new("codesign")
         .args(["--verify", "--strict"])
         .arg(&bundle))?;
-    let dmg = dir.join(format!("winshaw-{version}-{}.dmg", env::consts::ARCH));
+    let dmg = dir.join(format!("winshaw-{version}-{arch}.dmg"));
     run(Command::new("hdiutil")
         .args([
             "create",
             "-ov",
             "-volname",
-            "winshaw Rust",
+            "winshaw",
             "-format",
             "UDZO",
             "-srcfolder",

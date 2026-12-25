@@ -1,7 +1,7 @@
 services:
   winshaw:
     build: .
-    image: winshaw-web:0.5.0-alpha.4
+    image: "${WINSHAW_IMAGE:-qinwenxiang/winshaw:0.5.0}"
     restart: unless-stopped
     ports:
       - "127.0.0.1:${WINSHAW_PORT:-3000}:3000"
@@ -9,7 +9,8 @@ services:
       WINSHAW_PASSWORD: "${WINSHAW_PASSWORD:?Set WINSHAW_PASSWORD}"
       WINSHAW_SECRET_KEY: "${WINSHAW_SECRET_KEY:-}"
     volumes:
-      - winshaw-rust-data:/data
+      - winshaw-data:/data
 volumes:
-  winshaw-rust-data:
-    name: "${WINSHAW_DATA_VOLUME:-${COMPOSE_PROJECT_NAME}_winshaw-rust-data}"
+  winshaw-data:
+    external: ${WINSHAW_VOLUME_EXTERNAL:-false}
+    name: "${WINSHAW_DATA_VOLUME:-${COMPOSE_PROJECT_NAME}_winshaw-data}"

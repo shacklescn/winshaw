@@ -1,6 +1,8 @@
-# winshaw Web · 0.5.0-alpha.4
+# winshaw Web · 0.5.0
 
-此预览版在本地构建。Docker Hub 上的历史版本仍使用各自的启动方式。请在项目根目录操作。
+[Docker Hub](https://hub.docker.com/r/qinwenxiang/winshaw/tags) 的 `qinwenxiang/winshaw:0.5.0` 同时支持 linux/amd64 和 linux/arm64。请在含有本版本 `docker-compose.yml` 的目录中运行命令。升级前请先核对原容器的挂载和密钥配置。
+
+**预览版用户请注意**，正式版恢复了 0.4.7 的默认数据卷名称。如果需要沿用 Rust 预览版的数据，先按下文指定原预览卷。
 
 ## 启动
 
@@ -9,7 +11,8 @@
 ```sh
 read -rs 'WINSHAW_PASSWORD?输入工作区密码 '
 export WINSHAW_PASSWORD
-docker compose up -d --build
+docker compose pull
+docker compose up -d --no-build
 curl -f http://127.0.0.1:3000/healthz
 ```
 
@@ -20,7 +23,9 @@ curl -f http://127.0.0.1:3000/healthz
 | `WINSHAW_PASSWORD` | 工作区访问密码。Compose 必填 |
 | `WINSHAW_PORT` | Compose 发布到本机的端口，默认 3000 |
 | `WINSHAW_SECRET_KEY` | 可选的持久化加密密钥材料，独立于登录密码。配置后保持不变 |
-| `WINSHAW_DATA_VOLUME` | 挂载到 `/data` 的卷全名。默认沿用 0.5 的 `<项目名>_winshaw-rust-data` |
+| `WINSHAW_DATA_VOLUME` | 挂载到 `/data` 的卷全名。默认沿用 0.4.7 的 `<项目名>_winshaw-data` |
+| `WINSHAW_VOLUME_EXTERNAL` | 指定已有外部卷时设置为 `true`，卷不存在时会停止启动 |
+| `WINSHAW_IMAGE` | 默认 `qinwenxiang/winshaw:0.5.0`，离线包使用 `winshaw-web:0.5.0` |
 | `/data/workspace` | 文件面板左栏的默认位置。容器进程以 UID 10001 运行 |
 
 未配置 `WINSHAW_SECRET_KEY` 时会按需生成 `/data/.master.key`。使用环境变量提供密钥时，程序采用 scrypt 派生主密钥。不要在更新时改变密钥来源或丢失原始值，否则原有凭据无法解密。应限制对整个数据卷的访问。
@@ -32,33 +37,44 @@ curl -f http://127.0.0.1:3000/healthz
 切到要部署的源码版本后，沿用相同项目名、端口、数据卷和密钥配置。先结束正在进行的传输与终端操作，再执行以下命令。
 
 ```sh
-docker compose up -d --build --force-recreate
+docker compose pull
+docker compose up -d --no-build --force-recreate
 docker compose ps
 docker compose logs --tail=40 winshaw
 ```
 
 刷新网页并重新登录。重建后需要重新连接终端，队列不会跨重启保留。请勿用 `docker compose down -v` 更新，它会移除命名卷。两个版本不能同时写同一个目录。
 
-## 从 0.4.7 容器升级
+## 从 0.4.7 或 0.5 预览版升级
 
 0.4.7 与 0.5 使用兼容的 WSH1 密文和主密钥格式。升级时必须沿用完整的 `/data` 和原来的密钥来源。原来使用 `WINSHAW_SECRET_KEY` 就保留相同值，原来留空就继续留空并保留卷内的 `.master.key`。单独导入会话 JSON 不会带入凭据。
 
-用下列命令查原容器的挂载。若容器名称有改动，请替换 `winshaw-web`。
+用下列命令查原容器的挂载。若容器名称有改动，请用 `docker ps -a` 查看实际名称并替换 `winshaw-web`。
 
 ```sh
 docker inspect winshaw-web --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Type}} {{.Name}} {{.Source}}{{end}}{{end}}'
 ```
 
-- 输出为 `volume` 时，在新版 Compose 的 `.env` 设置 `WINSHAW_DATA_VOLUME` 为查到的卷全名，例如 `winshaw_winshaw-data`。先用 `docker volume inspect winshaw_winshaw-data` 核实卷存在，名称填错会创建空卷。
+- 同一 Compose 项目从 0.4.7 默认卷升级时，卷名保持不变。
+- 预览版或自定义卷的挂载类型为 `volume` 时，请在 `.env` 设置 `WINSHAW_DATA_VOLUME` 为查到的卷全名，例如 `winshaw_winshaw-rust-data`，并设置 `WINSHAW_VOLUME_EXTERNAL=true`。不要混用多个版本的卷。
 - 输出为 `bind` 时，在 Compose 中用原宿主机目录挂载到 `/data`，确保容器用户 UID 10001 有读写权限。
 - 先停止旧容器，再运行新版。若之前已经在独立的 0.5 卷里新建了会话，切换卷不会合并两个工作区。
+
+## 离线安装
+
+从 [0.5.0 发布页](https://github.com/shacklescn/winshaw/releases/tag/v0.5.0) 下载离线包并核对 `SHA256SUMS`。仅支持单架构导入的 x86_64 主机使用 `winshaw-web-0.5.0-linux-amd64.tar.gz`。先配置工作区密码和数据卷，在 `.env` 中设置 `WINSHAW_IMAGE=winshaw-web:0.5.0`，再运行以下命令。
+
+```sh
+docker load -i winshaw-web-0.5.0-linux-amd64-arm64.tar.gz
+docker compose up -d --no-build --pull never
+```
 
 ## 本地双架构构建
 
 ```sh
 docker buildx build --platform linux/amd64,linux/arm64 --provenance=false \
-  --load -t winshaw-web:0.5.0-alpha.4 .
-docker image ls --tree winshaw-web:0.5.0-alpha.4
+  --load -t winshaw-web:0.5.0 .
+docker image ls --tree winshaw-web:0.5.0
 ```
 
-需要支持多架构镜像的本地镜像存储以及可执行目标架构的构建器。单机只需当前架构时使用上面的 Compose 命令即可。
+需要支持多架构镜像的本地镜像存储以及可执行目标架构的构建器。只需当前架构时，使用 `WINSHAW_IMAGE=winshaw-web:0.5.0 docker compose up -d --build` 即可。
