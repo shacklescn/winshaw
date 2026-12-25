@@ -1,6 +1,6 @@
 # winshaw
 
-**winshaw 0.5.0 正式版** 提供 macOS 和浏览器 SSH 终端、SFTP 文件工作区与 AI 助手。桌面应用、Web 服务和界面均使用 Rust 开发。
+**winshaw 0.5.0 正式版** 提供 macOS 和浏览器 SSH 终端、SFTP 文件工作区与 AI 助手。`main` 分支的 Rust 工作区是主项目，包含桌面应用、Web 服务和界面。
 
 [GitHub Releases](https://github.com/shacklescn/winshaw/releases/tag/v0.5.0) · [Apple Silicon 安装包](https://github.com/shacklescn/winshaw/releases/download/v0.5.0/winshaw-0.5.0-arm64.dmg) · [Docker Hub](https://hub.docker.com/r/qinwenxiang/winshaw/tags) · [升级说明](docs/RUST.md) · [验证记录](docs/VALIDATION-0.5.0.md)
 
@@ -17,7 +17,7 @@
 | `web` | Rust 编写的 egui 界面、终端显示、会话和文件工作区。Mac 原生程序和浏览器 WebAssembly 共用 |
 | `native` | Rust 桌面入口、Web 服务、SSH、SFTP、PTY、ZMODEM、密钥库、AI 请求、集成测试 |
 | `backend` | Rust 会话数据模型、导入导出、主机指纹、文件与传输规则 |
-| `xtask` | Rust 编写的 Web 构建及 Mac 应用打包工具 |
+| `xtask` | Rust 编写的 Web 构建、Mac 应用和 Docker 离线包打包工具 |
 
 本仓库的应用、测试和构建工具源代码均为 Rust。浏览器仍需 Trunk 和 wasm-bindgen 在构建时生成 HTML 入口和 JavaScript 加载、平台绑定代码。发布包中包含这些生成文件。Mac 客户端和 Web 服务均为独立的原生程序，运行时无需 Node.js 或 Electron。配置文件、图标、字体、系统库和第三方依赖另计。
 
@@ -30,7 +30,7 @@ cargo run --locked -p winshaw --bin winshaw
 cargo run --locked -p xtask -- mac
 ```
 
-应用位于 `release/0.5.0/mac-arm64/winshaw.app`，安装包位于 `release/winshaw-0.5.0-arm64.dmg`。
+交付文件统一放在主项目的 `releases/` 目录。即使从 Git 关联工作树打包，也会使用主工作树的目录。运行 `cargo run -q --locked -p xtask -- release-dir` 可查看绝对路径。Apple Silicon 安装包位于 `releases/winshaw-0.5.0-arm64.dmg`，应用位于 `releases/0.5.0/mac-arm64/winshaw.app`。
 
 在本机启动浏览器版，先通过终端环境或 `.env` 提供独立的 `WINSHAW_PASSWORD`，再执行以下命令。
 

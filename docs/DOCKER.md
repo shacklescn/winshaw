@@ -77,4 +77,12 @@ docker buildx build --platform linux/amd64,linux/arm64 --provenance=false \
 docker image ls --tree winshaw-web:0.5.0
 ```
 
+生成离线包时，在 Rust 项目中运行以下命令。它会从本地 `winshaw-web:0.5.0` 导出双架构包及 AMD64 单架构包，写入主项目的 `releases/` 并更新 `SHA256SUMS`。
+
+```sh
+cargo run --locked -p xtask -- docker
+out="$(cargo run -q --locked -p xtask -- release-dir)"
+(cd "$out" && shasum -a 256 -c SHA256SUMS)
+```
+
 需要支持多架构镜像的本地镜像存储以及可执行目标架构的构建器。只需当前架构时，使用 `WINSHAW_IMAGE=winshaw-web:0.5.0 docker compose up -d --build` 即可。

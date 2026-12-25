@@ -1,6 +1,7 @@
 node_modules
 dist/
 release/
+/releases/
 .superpowers/
 .DS_Store
 *.log

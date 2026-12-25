@@ -45,10 +45,16 @@ LRZSZ_BIN=/path/to/lrzsz/bin cargo test --locked -p winshaw --test modem -- --ig
 
 ## 打包
 
+Mac 安装包、应用、Docker 离线包及 `SHA256SUMS` 统一写入主工作树根目录下的 `releases/`。从关联工作树运行时会自动定位主目录。直接解压的源码使用解压目录。构建缓存仍由 Cargo 和 Trunk 管理。
+
 ```sh
+out="$(cargo run -q --locked -p xtask -- release-dir)"
 cargo run --locked -p xtask -- mac
-codesign --verify --strict "release/0.5.0/mac-arm64/winshaw.app"
-hdiutil verify release/winshaw-0.5.0-arm64.dmg
+codesign --verify --strict "$out/0.5.0/mac-arm64/winshaw.app"
+hdiutil verify "$out/winshaw-0.5.0-arm64.dmg"
+(cd "$out" && shasum -a 256 -c SHA256SUMS)
 ```
+
+同一版本重新打包会替换同名文件并更新当前版本校验清单。Docker 离线包生成方法见[容器构建](DOCKER.md#本地双架构构建)。
 
 Mac 打包命令按本机架构生成应用和 DMG。生成后会校验镜像并只读挂载，检查 `winshaw.app` 和指向 `/Applications` 的快捷方式。通过检查并卸载后才会替换目标 DMG。可用 `cargo test --locked -p xtask` 在 macOS 上复测。本次安装包使用临时签名，未使用 Developer ID 签名，尚未通过 Apple 公证。更换程序版本时系统可能再次询问钥匙串权限。

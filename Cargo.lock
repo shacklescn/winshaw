@@ -6318,6 +6318,8 @@ name = "xtask"
 version = "0.5.0"
 dependencies = [
  "anyhow",
+ "flate2",
+ "sha2 0.10.9",
  "tempfile",
 ]
 

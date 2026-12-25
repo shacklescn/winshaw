@@ -1,3 +1,4 @@
+mod releases;
 use anyhow::{bail, ensure, Result};
 use std::{env, fs, path::Path, process::Command};
 fn run(cmd: &mut Command) -> Result<()> {
@@ -25,7 +26,7 @@ fn web(release: bool) -> Result<()> {
 mod dmg;
 
 #[cfg(target_os = "macos")]
-fn bundle() -> Result<()> {
+fn bundle(dir: &Path) -> Result<()> {
     run(Command::new("cargo").args([
         "build",
         "--locked",
@@ -40,7 +41,6 @@ fn bundle() -> Result<()> {
         "aarch64" => "arm64",
         other => other,
     };
-    let dir = Path::new("release");
     let bundle = dir
         .join(version)
         .join(format!("mac-{arch}"))
@@ -92,9 +92,22 @@ fn main() -> Result<()> {
         Some("web") => web(true),
         Some("web-dev") => web(false),
         #[cfg(target_os = "macos")]
-        Some("mac") => bundle(),
+        Some("mac") => {
+            let dir = releases::directory(&env::current_dir()?)?;
+            bundle(&dir)?;
+            releases::checksums(&dir)
+        }
         #[cfg(not(target_os = "macos"))]
         Some("mac") => bail!("请在 macOS 上构建"),
-        _ => bail!("cargo run -p xtask -- web | web-dev | mac"),
+        Some("docker") => {
+            let dir = releases::directory(&env::current_dir()?)?;
+            releases::docker(&dir)?;
+            releases::checksums(&dir)
+        }
+        Some("release-dir") => {
+            println!("{}", releases::directory(&env::current_dir()?)?.display());
+            Ok(())
+        }
+        _ => bail!("cargo run -p xtask -- web | web-dev | mac | docker | release-dir"),
     }
 }
