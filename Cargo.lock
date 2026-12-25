@@ -53,6 +53,7 @@ dependencies = [
  "cfg-if",
  "cipher 0.4.4",
  "cpufeatures 0.2.17",
+ "zeroize",
 ]
 
 [[package]]
@@ -826,6 +827,7 @@ checksum = "773f3b9af64447d2ce9850330c473515014aa235e6a783b02db81ff39e4a3dad"
 dependencies = [
  "crypto-common 0.1.7",
  "inout 0.1.4",
+ "zeroize",
 ]
 
 [[package]]
@@ -6159,16 +6161,19 @@ dependencies = [
 
 [[package]]
 name = "winshaw"
-version = "0.5.0-alpha.3"
+version = "0.5.0-alpha.4"
 dependencies = [
+ "aes 0.8.4",
  "aes-gcm 0.10.3",
  "anyhow",
  "axum",
  "base64 0.22.1",
+ "cbc 0.1.2",
  "dirs",
  "eframe",
  "futures-util",
  "hex",
+ "pbkdf2 0.12.2",
  "portable-pty",
  "rand 0.10.5",
  "rand 0.8.8",
@@ -6180,6 +6185,7 @@ dependencies = [
  "scrypt 0.11.0",
  "security-framework",
  "serde_json",
+ "sha1 0.10.7",
  "sha2 0.10.9",
  "subtle",
  "tempfile",
@@ -6195,7 +6201,7 @@ dependencies = [
 
 [[package]]
 name = "winshaw-core"
-version = "0.5.0-alpha.3"
+version = "0.5.0-alpha.4"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -6206,7 +6212,7 @@ dependencies = [
 
 [[package]]
 name = "winshaw-ui"
-version = "0.5.0-alpha.3"
+version = "0.5.0-alpha.4"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -6309,7 +6315,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.5.0-alpha.3"
+version = "0.5.0-alpha.4"
 dependencies = [
  "anyhow",
 ]

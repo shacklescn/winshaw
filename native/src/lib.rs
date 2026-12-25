@@ -53,26 +53,26 @@ pub fn open(web: bool) -> Result<Shared> {
     } else {
         dirs::home_dir().context("找不到用户目录")?
     };
-    let mut store = Store::open(dir, home, web)?;
-    if !web
-        && std::env::var_os("WINSHAW_DATA_DIR").is_none()
-        && !store.dir.join("state.json").try_exists()?
-    {
-        let old = dirs::data_dir().unwrap().join("winshaw");
-        if old.join("state.json").try_exists()? {
-            let raw: V = serde_json::from_slice(&std::fs::read(old.join("state.json"))?)?;
-            store.state = core("load", json!({"data":raw,"home":store.home}))?;
-            if old.join("hosts.json").try_exists()? {
-                store.hosts = core(
-                    "loadHosts",
-                    serde_json::from_slice(&std::fs::read(old.join("hosts.json"))?)?,
-                )?;
-                store.persist("hosts.json", &store.hosts)?;
+    let store = Store::open(dir, home, web)?;
+    #[cfg(target_os = "macos")]
+    let store = {
+        let mut store = store;
+        if !web && std::env::var_os("WINSHAW_DATA_DIR").is_none() {
+            if let Some(root) = dirs::data_dir() {
+                if let Err(err) = store.upgrade_from(&root.join("winshaw"), || {
+                    security_framework::passwords::get_generic_password(
+                        "winshaw Safe Storage",
+                        "winshaw Key",
+                    )
+                    .map(zeroize::Zeroizing::new)
+                    .context("未能访问 0.4.7 的钥匙串项目")
+                }) {
+                    store.migration_error = Some(format!("0.4.7 凭据迁移未完成。{err}。旧数据已保留，请检查钥匙串授权或旧配置，重新启动后将重试。"));
+                }
             }
-            store.persist("state.json", &store.state)?;
-            store.migrated = true;
         }
-    }
+        store
+    };
     Ok(Arc::new(Mutex::new(store)))
 }
 struct Tab {

@@ -34,6 +34,11 @@ futures-util="0.3"
 rzsz="0.1.8"
 [target.'cfg(target_os="macos")'.dependencies]
 security-framework="3"
+# Read only the previous Mac app’s safeStorage format during upgrade.
+aes={version="0.8",features=["zeroize"]}
+cbc={version="0.1",features=["zeroize"]}
+pbkdf2="0.12"
+sha1="0.10"
 [features]
 default=["desktop"]
 desktop=["dep:eframe","dep:winshaw-ui","dep:rfd"]

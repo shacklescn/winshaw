@@ -23,6 +23,7 @@ pub struct Store {
     keys: V,
     key_error: Option<String>,
     pub(crate) migrated: bool,
+    pub(crate) migration_error: Option<String>,
     secrets: V,
     ai: V,
     master: Option<Zeroizing<[u8; 32]>>,
@@ -34,7 +35,34 @@ fn read(dir: &Path, file: &str, default: V) -> Result<V> {
     }
     serde_json::from_slice(&fs::read(path)?).with_context(|| format!("无法读取 {file}"))
 }
-fn master(dir: &Path, web: bool) -> Result<Zeroizing<[u8; 32]>> {
+fn same_login(a: &V, b: &V) -> bool {
+    [
+        "id",
+        "host",
+        "port",
+        "username",
+        "auth",
+        "jumpSessionId",
+        "privateKeyPath",
+        "savedKeyId",
+    ]
+    .iter()
+    .all(|k| a[*k] == b[*k])
+}
+
+fn web_master(secret: &str) -> Result<Zeroizing<[u8; 32]>> {
+    let mut bytes = Zeroizing::new([0; 32]);
+    scrypt::scrypt(
+        secret.as_bytes(),
+        b"winshaw-container-secret-v1",
+        &scrypt::Params::new(14, 8, 1, 32).unwrap(),
+        &mut *bytes,
+    )
+    .map_err(|_| anyhow!("主密钥初始化失败"))?;
+    Ok(bytes)
+}
+
+fn master(dir: &Path, web: bool, allow_create: bool) -> Result<Zeroizing<[u8; 32]>> {
     let mut bytes = Zeroizing::new([0; 32]);
     #[cfg(target_os = "macos")]
     if !web {
@@ -43,9 +71,10 @@ fn master(dir: &Path, web: bool) -> Result<Zeroizing<[u8; 32]>> {
         match get_generic_password(service, "master-v1") {
             Ok(key) => {
                 ensure!(key.len() == 32, "钥匙串数据异常");
-                bytes.copy_from_slice(&key);
+                bytes.copy_from_slice(&Zeroizing::new(key));
             }
             Err(e) if e.code() == -25300 => {
+                ensure!(allow_create, "找不到原有钥匙串主密钥，请检查钥匙串");
                 *bytes = rand::random();
                 set_generic_password(service, "master-v1", &*bytes)?;
             }
@@ -56,19 +85,16 @@ fn master(dir: &Path, web: bool) -> Result<Zeroizing<[u8; 32]>> {
     if web {
         if let Ok(secret) = std::env::var("WINSHAW_SECRET_KEY") {
             if !secret.trim().is_empty() {
-                scrypt::scrypt(
-                    secret.as_bytes(),
-                    b"winshaw-container-secret-v1",
-                    &scrypt::Params::new(14, 8, 1, 32).unwrap(),
-                    &mut *bytes,
-                )
-                .map_err(|_| anyhow!("主密钥初始化失败"))?;
-                return Ok(bytes);
+                return web_master(&secret);
             }
         }
     }
     let file = dir.join(".master.key");
     if !file.try_exists()? {
+        ensure!(
+            allow_create,
+            "找不到原有主密钥，请检查数据卷和 WINSHAW_SECRET_KEY"
+        );
         let mut f = NamedTempFile::new_in(dir)?;
         writeln!(f, "{}", hex::encode(rand::random::<[u8; 32]>()))?;
         f.as_file().sync_all()?;
@@ -129,6 +155,7 @@ impl Store {
             keys,
             key_error,
             migrated: false,
+            migration_error: None,
             secrets,
             ai,
             master: None,
@@ -136,13 +163,16 @@ impl Store {
     }
     fn cipher(&mut self) -> Result<Aes256Gcm> {
         if self.master.is_none() {
-            self.master = Some(master(&self.dir, self.web)?)
+            let empty = self.secrets.as_object().is_some_and(|m| m.is_empty())
+                && list(&self.keys["keys"]).is_empty()
+                && !self.ai["encryptedApiKey"].is_string();
+            self.master = Some(master(&self.dir, self.web, empty)?)
         }
         Ok(Aes256Gcm::new_from_slice(&**self.master.as_ref().unwrap()).unwrap())
     }
     fn seal(&mut self, s: &str) -> Result<V> {
         let iv = rand::random::<[u8; 12]>();
-        let mut buf = s.as_bytes().to_vec();
+        let mut buf = Zeroizing::new(s.as_bytes().to_vec());
         let tag = self
             .cipher()?
             .encrypt_in_place_detached((&iv).into(), b"", &mut buf)
@@ -175,7 +205,7 @@ impl Store {
     }
     pub fn snapshot(&self) -> V {
         let keys:Vec<_>=list(&self.keys["keys"]).iter().map(|k|json!({"name":k["name"],"id":k["id"],"algorithm":k["algorithm"],"fingerprint":k["fingerprint"],"encrypted":k["encrypted"],"hasSavedPassphrase":k["hasSavedPassphrase"]})).collect();
-        json!({"event":"state","state":self.state,"keys":keys,"keyError":self.key_error,"migrated":self.migrated,"ai":self.public_ai(),"home":self.home,"hosts":self.hosts,"stored":self.secrets.as_object().unwrap().keys().collect::<Vec<_>>()})
+        json!({"event":"state","state":self.state,"keys":keys,"keyError":self.key_error,"migrated":self.migrated,"migrationError":self.migration_error,"ai":self.public_ai(),"home":self.home,"hosts":self.hosts,"stored":self.secrets.as_object().unwrap().keys().collect::<Vec<_>>()})
     }
     pub fn persist(&self, file: &str, value: &V) -> Result<()> {
         atomic(&self.dir.join(file), &serde_json::to_vec_pretty(value)?)
@@ -316,19 +346,7 @@ impl Store {
                     }
                     let changed = self
                         .session(id)
-                        .map(|old| {
-                            [
-                                "host",
-                                "port",
-                                "username",
-                                "auth",
-                                "jumpSessionId",
-                                "privateKeyPath",
-                                "savedKeyId",
-                            ]
-                            .iter()
-                            .any(|k| old[*k] != s[*k])
-                        })
+                        .map(|old| !same_login(&old, s))
                         .unwrap_or(true);
                     if changed || a["clear"] == true {
                         secrets.as_object_mut().unwrap().remove(id);
@@ -382,4 +400,28 @@ fn ai_config(a: &V) -> Result<V> {
         "aiConfig",
         json!({"baseUrl":a["baseUrl"],"provider":a["provider"],"model":a["model"],"host":url.host_str(),"href":url.to_string(),"credentials":!url.username().is_empty()||url.password().is_some(),"protocol":format!("{}:",url.scheme())}),
     )
+}
+
+#[cfg(target_os = "macos")]
+mod upgrade;
+#[cfg(all(test, target_os = "macos"))]
+mod upgrade_tests;
+
+#[cfg(test)]
+mod compatibility_tests {
+    use super::*;
+    #[test]
+    fn upgrade_web_047_file_and_environment_formats() -> Result<()> {
+        // Encrypted by the server/crypto.ts codec in tag v0.4.7 with synthetic data.
+        let temp = tempfile::tempdir()?;
+        let mut db = Store::open(temp.path().into(), temp.path().join("work"), true)?;
+        db.master = Some(Zeroizing::new([7; 32]));
+        db.secrets = json!({"file":"V1NIMUqwzG7UnGGbUxD8Xuo39BYnSHSLcZW3NLBqnBVu7Djwp+pY78FC3eQaf33IOkCxOV/yqIc=",
+                          "env":"V1NIMWb5Y46+wrcmdPwuAP3GBGTI8e7AreW6l6PBLx4viPtFFake5sBPaSkaFbjYFM6Y0p7p2ek="});
+        assert_eq!(db.credentials("file")?["password"], "test-only");
+        assert!(db.credentials("env").is_err());
+        db.master = Some(web_master("migration-test-only")?);
+        assert_eq!(db.credentials("env")?["password"], "test-only");
+        Ok(())
+    }
 }

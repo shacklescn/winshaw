@@ -299,7 +299,10 @@ impl App {
                     self.password.clear();
                     self.status = "就绪".into();
                     if v["migrated"] == true {
-                        self.alert="已从原版读取会话和主机指纹。原版凭据由 Electron 加密，需要重新保存密码、导入私钥并在会话中选择。原版数据保持不变。".into()
+                        self.status = "已迁移 0.4.7 配置".into();
+                    }
+                    if let Some(error) = v["migrationError"].as_str() {
+                        self.alert = error.into();
                     }
                     if let Some(error) = v["keyError"].as_str() {
                         self.alert = error.into()

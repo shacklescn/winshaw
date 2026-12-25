@@ -1,6 +1,6 @@
 # winshaw
 
-winshaw 是一款支持 macOS 和浏览器的 SSH 终端与 SFTP 文件管理器。本分支为 **0.5.0-alpha.3 Rust 预览版**。正式版 [0.4.7](https://github.com/shacklescn/winshaw/releases/tag/v0.4.7) 继续独立使用。
+winshaw 是一款支持 macOS 和浏览器的 SSH 终端与 SFTP 文件管理器。本分支为 **0.5.0-alpha.4 Rust 预览版**。正式版 [0.4.7](https://github.com/shacklescn/winshaw/releases/tag/v0.4.7) 继续独立使用。
 
 | 模块 | 实现 |
 | --- | --- |
@@ -20,7 +20,7 @@ cargo run --locked -p winshaw --bin winshaw
 cargo run --locked -p xtask -- mac
 ```
 
-应用位于 `release/rust/winshaw Rust.app`。DMG 使用本地临时签名，尚未通过 Apple 公证。首次启动会将 0.4.7 的会话配置与指纹读取到独立目录。密码、AI 密钥和私钥需要重新保存。请保留正式版的数据，详见[迁移说明](docs/RUST.md)。
+应用位于 `release/rust/winshaw Rust.app`。DMG 使用本地临时签名，尚未通过 Apple 公证。从 0.4.7 升级时请保留原数据目录和钥匙串项目。在同一 Mac 用户下打开新版，允许钥匙串访问后，已保存的密码、SSH Key 和口令会自动迁移。已经启动过旧预览版也能补齐缺失凭据，详见[迁移说明](docs/RUST.md)。
 
 在本机启动浏览器版，先通过终端环境或 `.env` 提供独立的 `WINSHAW_PASSWORD`，再执行以下命令。
 
@@ -37,4 +37,4 @@ docker compose up -d --build
 - “文件”支持双栏拖放、递归复制、传输队列、文件编辑和权限修改。默认按修改日期倒序混排文件和目录。删除在后台运行，可从传输队列停止。远端执行 `sz`、`rz` 可触发 ZMODEM。
 - “AI 助手”仅在主动发送时提交问题和明确选取的上下文。可使用兼容接口或本机 Ollama。生成的命令可先放入原会话的编辑区，需要手动发送。
 
-详见[功能与限制](docs/FEATURES.md)、[构建与测试](docs/RUST.md)和[本次验证记录](docs/VALIDATION-0.5.0-alpha.3.md)。
+详见[功能与限制](docs/FEATURES.md)、[构建与测试](docs/RUST.md)和[本次验证记录](docs/VALIDATION-0.5.0-alpha.4.md)。

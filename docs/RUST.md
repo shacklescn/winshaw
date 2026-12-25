@@ -4,7 +4,13 @@
 
 Mac 的默认配置目录是 `~/Library/Application Support/Winshaw Rust/`。当该目录尚无 `state.json` 且未设置 `WINSHAW_DATA_DIR` 时，程序从 `~/Library/Application Support/winshaw/` 读取旧的会话、分组、书签、命令、设置和主机指纹。旧目录保持原状。两个程序后续的配置各自保存。
 
-旧版使用 Electron 安全存储。新版使用 macOS 钥匙串中的独立主密钥，首次保存凭据时才会创建。密码、AI API 密钥和加密私钥不能自动沿用。可用原版导出单个 SSH Key，在新版导入后编辑相关会话，重新选择密钥。导出的私钥保持原始口令保护状态。无口令的私钥文件含明文，请妥善保管。
+从 0.4.7 升级时，先退出两个版本，在原来的 macOS 用户下打开 0.5.0-alpha.4 或更新的兼容版本。保留旧配置和钥匙串项目。若系统请求访问 `winshaw Safe Storage` 或新版保险库，请核对发起访问的是你刚启动的 winshaw Rust，再允许访问。取消或锁定时，应用保留原文件，下次启动会重试。
+
+- 已运行过 alpha.1 至 alpha.3 也会检查缺失凭据。无需删除新版目录、导出私钥或逐项重新选择。设置了 `WINSHAW_DATA_DIR` 的自定义实例不读取默认用户资料。
+- 会话 ID、目标主机、端口、用户名、跳板、认证方式和私钥来源需要匹配。改名或移动分组不影响匹配。保存的 SSH Key 沿用原 ID，同名但不同 ID 会另加后缀。使用密钥库的会话会忽略旧的密码残留。
+- 只补充缺失的已保存密码和口令。按路径引用的私钥仍需保留原文件。未保存过的口令仍会提示输入。若新版尚未配置 AI，会连同原服务配置迁移已保存的 AI API 密钥。
+- 迁移在本机完成。应用只读旧配置，用新版钥匙串主密钥重新加密，再写入独立目录。`upgrade-0.4.7.json` 记录完成状态或待重试的项目编号。已完成的迁移不会在下次启动时恢复你主动删除的凭据。若报告未完成，请检查旧文件与钥匙串访问权限后重启。
+- 会话导出文件仍不含凭据。仅复制 JSON 到另一台没有原钥匙串的 Mac 无法恢复密码。容器升级请参阅 [Docker 数据卷说明](DOCKER.md)。
 
 首次 SSH 连接和主机指纹变化时会弹窗。先核对主机身份再确认。取消会终止当次连接。测试时可以设置 `WINSHAW_DATA_DIR` 指向独立空目录，跳过自动读取正式版。
 
@@ -38,7 +44,7 @@ LRZSZ_BIN=/path/to/lrzsz/bin cargo test --locked -p winshaw --test modem -- --ig
 ```sh
 cargo run --locked -p xtask -- mac
 codesign --verify --strict "release/rust/winshaw Rust.app"
-hdiutil verify release/rust/winshaw-0.5.0-alpha.3-aarch64.dmg
+hdiutil verify release/rust/winshaw-0.5.0-alpha.4-aarch64.dmg
 ```
 
 Mac 打包命令按本机架构生成应用和 DMG。预览版使用临时签名，无法提供 Developer ID 和公证保证。生产签名及跨版本钥匙串访问需要单独验收。
