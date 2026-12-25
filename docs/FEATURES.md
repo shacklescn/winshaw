@@ -1,6 +1,6 @@
 # winshaw 0.5.0 功能与限制
 
-0.5.0 使用 Rust 原生桌面程序和浏览器 WebAssembly 界面。交互和布局以 [0.4.7](VALIDATION-0.4.7.md) 为参照。0.5.0 的实测范围见[本次验证记录](VALIDATION-0.5.0.md)。
+0.5.0 使用 Rust 原生桌面程序和浏览器 WebAssembly 界面。交互和布局以 [0.4.7](https://github.com/shacklescn/winshaw/blob/v0.4.7/docs/VALIDATION-0.4.7.md) 为参照。0.5.0 的实测范围见[本次验证记录](VALIDATION-0.5.0.md)。
 
 ## 工作区
 
