@@ -1,7 +1,7 @@
 use super::*;
 use workflow::{error, AsyncResult, Host};
 
-fn validate(s: &V, jump: &V, multi: bool) -> Result<()> {
+pub fn validate(s: &V, jump: &V, multi: bool) -> Result<()> {
     if let Some(j) = s.get("jumpSessionId").filter(|j| !text(j).is_empty()) {
         if j == &s["id"] {
             return Err("Jump host cycle is not allowed".into());
@@ -159,7 +159,6 @@ fn handshake(header: &[u8]) -> bool {
     }
     crc == u16::from_be_bytes([raw[5], raw[6]])
 }
-#[wasm_bindgen]
 pub fn scan_header(bytes: &[u8]) -> usize {
     const PREFIX: &[u8] = b"**\x18B";
     for (i, b) in bytes.iter().enumerate() {

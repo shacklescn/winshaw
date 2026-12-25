@@ -8,3 +8,11 @@ artifacts/
 
 /backend/target/
 /backend/pkg/
+
+/target/
+/web/dist/
+/web/index.html
+
+.env
+.env.*
+!.env.example

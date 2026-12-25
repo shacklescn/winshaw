@@ -179,6 +179,7 @@ fn settings(defaults: &mut V, input: &V) {
     for (key, ok) in [
         ("theme", matches!(text(&input["theme"]), "light" | "dark")),
         ("fontSize", integer(&input["fontSize"], 10, 28)),
+        ("sidebarWidth", integer(&input["sidebarWidth"], 215, 540)),
         (
             "localPath",
             clean(&input["localPath"], 4096) && input["localPath"] != "",

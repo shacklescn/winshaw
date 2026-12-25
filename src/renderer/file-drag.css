@@ -1,4 +1,0 @@
-.file-row[draggable='true'] { cursor: grab; }
-.file-row[draggable='true']:active { cursor: grabbing; }
-.file-pane.dragging { box-shadow: inset 0 0 0 2px var(--accent); }
-.file-pane.dragging .file-drop-overlay { pointer-events: none; border-width: 2px; }

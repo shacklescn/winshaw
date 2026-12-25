@@ -1,38 +1,26 @@
-// Host capabilities are supplied per invocation. Only the host holds file descriptors,
-// SSH clients, private keys and abort signals. Preserve original platform exceptions.
+// Drivers run inside the native Rust process. The web client cannot select a
+// driver or call these operations directly.
 use super::*;
-use js_sys::{Error, Function, Promise};
-use wasm_bindgen_futures::JsFuture;
-pub type AsyncResult<T> = std::result::Result<T, JsValue>;
-pub fn error(msg: impl AsRef<str>) -> JsValue {
-    Error::new(msg.as_ref()).into()
+use std::{future::Future, pin::Pin};
+pub type AsyncResult<T> = Result<T>;
+type Job = Pin<Box<dyn Future<Output = Result<V>> + Send>>;
+type Operation = dyn Fn(&'static str, V) -> Job + Send + Sync;
+pub struct Host(Box<Operation>);
+pub fn error(s: impl ToString) -> String {
+    s.to_string()
 }
-pub struct Host(Function);
 impl Host {
-    pub async fn call(&self, op: &str, args: &V) -> AsyncResult<V> {
-        let p = self
-            .0
-            .call2(&JsValue::UNDEFINED, &op.into(), &args.to_string().into())?;
-        let value = JsFuture::from(Promise::resolve(&p)).await?;
-        serde_json::from_str(
-            &value
-                .as_string()
-                .ok_or_else(|| error("Missing host response"))?,
-        )
-        .map_err(|_| error("Invalid host response"))
+    pub fn new<F, Fut>(f: F) -> Self
+    where
+        F: Fn(&'static str, V) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = anyhow::Result<V>> + Send + 'static,
+    {
+        Self(Box::new(move |op, arg| {
+            let fut = f(op, arg);
+            Box::pin(async move { fut.await.map_err(error) })
+        }))
     }
-}
-#[wasm_bindgen]
-pub async fn workflow(method: String, input: String, callback: Function) -> AsyncResult<String> {
-    let host = Host(callback);
-    let args: V = serde_json::from_str(&input).map_err(|_| error("请求格式无效"))?;
-    let result = match method.as_str() {
-        "openSession" => session::open(&host, &args).await?,
-        "connect" | "duplicate" => terminal::connect(&host, &args, method == "duplicate").await?,
-        "readText" | "writeText" | "mutate" => files::run(&host, &method, &args).await?,
-        "enqueue" => transfer::enqueue(&host, &args).await?,
-        "transfer" => transfer::run(&host, &args).await?,
-        _ => return Err(error("Unsupported workflow")),
-    };
-    Ok(result.to_string())
+    pub async fn call(&self, op: &'static str, arg: &V) -> Result<V> {
+        self.0(op, arg.clone()).await
+    }
 }

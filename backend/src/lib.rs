@@ -1,19 +1,19 @@
 use serde_json::{json, Value as V};
-use wasm_bindgen::prelude::*;
+
 type Result<T> = std::result::Result<T, String>;
 mod assistant;
 mod exchange;
-mod files;
+pub mod files;
 mod profile;
-mod session;
-mod terminal;
-mod transfer;
+pub mod session;
+pub mod terminal;
+pub mod transfer;
 mod vault;
-mod workflow;
-fn text(v: &V) -> &str {
+pub mod workflow;
+pub fn text(v: &V) -> &str {
     v.as_str().unwrap_or_default()
 }
-fn list(v: &V) -> &[V] {
+pub fn list(v: &V) -> &[V] {
     v.as_array().map(Vec::as_slice).unwrap_or_default()
 }
 fn len(s: &str) -> usize {
@@ -46,7 +46,7 @@ fn id(v: &V) -> V {
 fn remove(v: &mut V, key: &str) -> Option<V> {
     v.as_object_mut()?.remove(key)
 }
-fn dispatch(method: &str, a: V) -> Result<V> {
+pub fn dispatch(method: &str, a: V) -> Result<V> {
     match method {
         "normalizeSession" => profile::normalize(&a),
         "parseSystem" => Ok(profile::parse_system(text(&a))),
@@ -82,13 +82,6 @@ fn dispatch(method: &str, a: V) -> Result<V> {
         _ if a.is_object() => profile::apply(method, a),
         _ => Err("Unsupported operation".into()),
     }
-}
-#[wasm_bindgen]
-pub fn execute(method: &str, input: &str) -> std::result::Result<String, JsError> {
-    let a = serde_json::from_str(input).map_err(|_| JsError::new("请求格式无效"))?;
-    dispatch(method, a)
-        .map(|v| v.to_string())
-        .map_err(|s| JsError::new(&s))
 }
 #[cfg(test)]
 mod tests {
