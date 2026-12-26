@@ -73,7 +73,7 @@ async fn seed_ssh(tmp: &std::path::Path) -> Result<V> {
         }
     });
     Ok(
-        json!({"id":"ssh-test","name":"开发服务器","username":"dev","host":"127.0.0.1","port":port,"auth":"password","remotePath":remote,"group":"开发测试","lastConnected":1}),
+        json!({"id":"ssh-test","name":"K8s-开发服务器-01","username":"dev","host":"127.0.0.1","port":port,"auth":"password","remotePath":remote,"group":"开发测试","remoteSystem":{"family":"linux","distribution":"ubuntu"},"lastConnected":1}),
     )
 }
 struct Browser {
@@ -127,6 +127,14 @@ impl Browser {
         sleep(Duration::from_millis(200)).await;
         Ok(())
     }
+    async fn viewport(&mut self, width: u32, height: u32) -> Result<()> {
+        self.call(
+            "Emulation.setDeviceMetricsOverride",
+            json!({"width":width,"height":height,"deviceScaleFactor":0,"mobile":false}),
+        )
+        .await?;
+        Ok(())
+    }
     async fn capture(&mut self, name: &str) -> Result<()> {
         if let Ok(dir) = env::var("WINSHAW_TEST_IMAGES") {
             let image = self
@@ -172,7 +180,11 @@ async fn smoke() -> Result<()> {
     let data = tmp.path().join("data");
     fs::create_dir_all(&data)?;
     let sessions = if env::var_os("WINSHAW_TEST_PLATFORM").is_none() {
-        vec![seed_ssh(tmp.path()).await?]
+        vec![
+            seed_ssh(tmp.path()).await?,
+            json!({"id":"api","name":"API-Gateway-02","username":"ops","host":"192.0.2.16","port":22,"auth":"password","group":"开发测试","remoteSystem":{"family":"linux","distribution":"debian"}}),
+            json!({"id":"staging","name":"master-预发布环境-ARM64-03","username":"admin","host":"192.0.2.25","port":22,"auth":"password","group":"开发测试","remoteSystem":{"family":"linux","distribution":"rocky"}}),
+        ]
     } else {
         vec![]
     };
@@ -243,6 +255,13 @@ async fn smoke() -> Result<()> {
         }
         sleep(Duration::from_millis(100)).await;
     }
+    // egui uses ResizeObserver's device pixel box. Scale the browser itself so
+    // the backing canvas and devicePixelRatio agree, also after a resize.
+    let scale = if env::var_os("WINSHAW_TEST_RETINA").is_some() {
+        2
+    } else {
+        1
+    };
     let _browser =
         Command::new(env::var("CHROME").unwrap_or_else(|_| {
             "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome".into()
@@ -256,6 +275,7 @@ async fn smoke() -> Result<()> {
             "--no-default-browser-check",
             "--window-size=1300,828",
         ])
+        .arg(format!("--force-device-scale-factor={scale}"))
         .arg(format!("--user-data-dir={}", chrome.display()))
         .arg("about:blank")
         .kill_on_drop(true)
@@ -292,11 +312,7 @@ async fn smoke() -> Result<()> {
         seq: 0,
     };
     b.call("Runtime.enable", json!({})).await?;
-    b.call(
-        "Emulation.setDeviceMetricsOverride",
-        json!({"width":1300,"height":828,"deviceScaleFactor":1,"mobile":false}),
-    )
-    .await?;
+    b.viewport(1300, 828).await?;
     b.call(
         "Page.navigate",
         json!({"url":format!("http://127.0.0.1:{port}/")}),
@@ -307,9 +323,27 @@ async fn smoke() -> Result<()> {
     b.click(648, 430).await?;
     b.call("Input.insertText", json!({"text":password})).await?;
     b.click(767, 482).await?;
+    b.call(
+        "Input.dispatchMouseEvent",
+        json!({"type":"mouseMoved","x":1020,"y":38}),
+    )
+    .await?;
     sleep(Duration::from_millis(350)).await;
     b.capture("home").await?;
     if container.is_none() {
+        if env::var_os("WINSHAW_TEST_IMAGES").is_some() {
+            // Exercise mixed-script names at the minimum Mac window size.
+            b.viewport(1060, 700).await?;
+            sleep(Duration::from_millis(550)).await;
+            b.capture("home-compact").await?;
+            b.viewport(1300, 828).await?;
+            sleep(Duration::from_millis(450)).await;
+        }
+        b.click(1176, 26).await?;
+        b.capture("home-dark").await?;
+        let dark: V = serde_json::from_slice(&fs::read(data.join("state.json"))?)?;
+        assert_eq!(dark["settings"]["theme"], "dark");
+        b.click(1176, 26).await?;
         b.click(366, 337).await?;
         sleep(Duration::from_millis(400)).await;
         b.capture("ssh-prompt").await?;
@@ -340,6 +374,9 @@ async fn smoke() -> Result<()> {
         b.key("Enter", 13).await?;
         sleep(Duration::from_millis(500)).await;
         b.capture("ssh-connected").await?;
+        b.click(1176, 26).await?;
+        b.capture("ssh-dark").await?;
+        b.click(1176, 26).await?;
         let after: V = serde_json::from_slice(&fs::read(data.join("state.json"))?)?;
         assert!(
             after["sessions"][0]["lastConnected"].as_u64().unwrap_or(0) > 1,
@@ -364,7 +401,7 @@ async fn smoke() -> Result<()> {
         b.capture("ssh-delete-done").await?;
         assert!(!tmp.path().join("sftp/今日归档").exists());
         assert!(tmp.path().join("sftp/历史记录").exists());
-        b.click(374, 120).await?;
+        b.click(410, 120).await?; // Close the mixed-script SSH tab.
         b.capture("after-close").await?;
     }
     b.click(316, 230).await?;

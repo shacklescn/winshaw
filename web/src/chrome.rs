@@ -42,14 +42,38 @@ fn surface(ui: &Ui) -> Color {
         Color::from_rgb(241, 243, 246)
     }
 }
-pub(super) fn outline(ui: &Ui, rect: Rect, fill: Color, border: Color) {
-    ui.painter().rect(
-        rect,
-        6.,
-        fill,
-        Stroke::new(1., border),
-        e::StrokeKind::Inside,
+pub(super) fn title_family() -> e::FontFamily {
+    e::FontFamily::Name("Winshaw".into())
+}
+pub(super) fn title_text(ui: &Ui, rect: Rect, label: &str, size: f32, color: Color) {
+    single_line(ui, rect, label, size, color, true)
+}
+pub(super) fn single_line(ui: &Ui, rect: Rect, label: &str, size: f32, color: Color, bold: bool) {
+    if !rect.is_positive() || !ui.is_rect_visible(rect) {
+        return;
+    }
+    let p = ui.painter_at(rect);
+    let mut job = e::text::LayoutJob::simple_singleline(
+        label.into(),
+        FontId::new(size, title_family()),
+        color,
     );
+    job.wrap.max_width = (rect.width() - 1.).max(0.);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let line = p.layout_job(job);
+    let at = rect.left_center() - vec2(0., line.size().y * 0.5);
+    // egui's strong text changes the color, not the font weight. Add a single
+    // physical pixel to the same glyph run, with less coverage on 1x displays.
+    if bold {
+        let dpi = ui.ctx().pixels_per_point();
+        let opacity = (0.43 * dpi).min(1.);
+        p.add(
+            e::epaint::TextShape::new(at + vec2(1. / dpi, 0.), line.clone(), color)
+                .with_opacity_factor(opacity),
+        );
+    }
+    p.galley(at, line, color);
 }
 pub(super) fn xy(origin: Pos2, x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect::from_min_size(origin + vec2(x, y), vec2(w, h))
@@ -59,7 +83,7 @@ pub(super) fn text(ui: &Ui, pos: Pos2, anchor: Align2, label: &str, size: f32, c
         .text(pos, anchor, label, FontId::proportional(size), color);
 }
 fn wordmark(ui: &Ui, pos: Pos2, size: f32, color: Color) {
-    let font = FontId::new(size, e::FontFamily::Name("Brand".into()));
+    let font = FontId::new(size, title_family());
     ui.painter()
         .text(pos, Align2::LEFT_CENTER, "winshaw", font.clone(), color);
     ui.painter().text(
@@ -70,7 +94,21 @@ fn wordmark(ui: &Ui, pos: Pos2, size: f32, color: Color) {
         color.gamma_multiply(if size > 15. { 0.96 } else { 0.53 }),
     );
 }
-fn mark(ui: &Ui, pos: Pos2, size: f32, fg: Color) {
+fn mark(ui: &Ui, tile: Rect) {
+    let radius = (tile.height() * 0.26).round() as u8;
+    ui.painter()
+        .add(depth::shadow(ui.visuals().dark_mode, 2, 5, 52).as_shape(tile, radius));
+    depth::gradient(
+        ui,
+        tile,
+        radius,
+        Color::from_rgb(33, 68, 85),
+        Color::from_rgb(10, 26, 43),
+    );
+    depth::rim(ui, tile, radius, Color::from_rgb(34, 67, 80));
+    let fg = Color::from_rgb(116, 244, 218);
+    let size = tile.width() * 0.84;
+    let pos = tile.center() - vec2(size, size) * 0.5;
     let scale = size / 32.;
     let line = |coords: &[(f32, f32)], weight: f32, color: Color| {
         let points = coords
@@ -100,6 +138,8 @@ pub(super) enum Style {
     Tool,
     On,
     Outline,
+    Primary,
+    Danger,
     Disabled,
     Muted,
     Link,
@@ -123,6 +163,13 @@ pub(super) fn control(
         },
     );
     ui.skip_ahead_auto_ids(1);
+    response.widget_info(|| {
+        e::WidgetInfo::labeled(
+            e::WidgetType::Button,
+            !disabled,
+            if tip.is_empty() { caption } else { tip },
+        )
+    });
     let hovered = response.hovered() && !disabled;
     let accent = style == Style::On || style == Style::Link;
     let color = if accent {
@@ -132,36 +179,50 @@ pub(super) fn control(
     } else {
         ui.visuals().text_color()
     };
+    let strong = matches!(style, Style::Primary | Style::Danger);
     let color = if disabled {
-        color.gamma_multiply(0.37)
+        color.gamma_multiply(0.47)
+    } else if strong {
+        Color::WHITE
     } else {
         color
     };
-    if matches!(style, Style::Outline | Style::Disabled) {
-        outline(
-            ui,
-            r,
-            if hovered {
-                ui.visuals().selection.bg_fill
-            } else if disabled {
-                surface(ui).gamma_multiply(0.35)
-            } else {
-                surface(ui)
-            },
-            if disabled { soft(ui) } else { edge(ui) },
-        );
-    } else if style == Style::On || hovered {
-        ui.painter().rect_filled(
-            r,
-            6.,
-            if style == Style::On {
-                ui.visuals().selection.bg_fill
-            } else {
-                soft(ui)
-            },
+    let pressed = response.is_pointer_button_down_on() && !disabled;
+    match style {
+        Style::Outline | Style::On | Style::Primary | Style::Danger => {
+            depth::button(ui, r, style, &response)
+        }
+        Style::Disabled => {
+            ui.painter().rect(
+                r,
+                7.,
+                surface(ui).gamma_multiply(0.5),
+                Stroke::new(1., soft(ui)),
+                e::StrokeKind::Inside,
+            );
+        }
+        _ if pressed => depth::well(ui, r, soft(ui), edge(ui)),
+        _ if hovered => {
+            ui.painter().rect_filled(r, 6., soft(ui));
+        }
+        _ => {}
+    }
+    text(
+        ui,
+        r.center() + vec2(0., if pressed { 1. } else { 0. }),
+        Align2::CENTER_CENTER,
+        caption,
+        size,
+        color,
+    );
+    if response.has_focus() && !disabled {
+        ui.painter().rect_stroke(
+            r.expand(1.5),
+            8.,
+            Stroke::new(2., tint(ui).gamma_multiply(0.65)),
+            e::StrokeKind::Outside,
         );
     }
-    text(ui, r.center(), Align2::CENTER_CENTER, caption, size, color);
     let response = if disabled {
         response
     } else {
@@ -245,6 +306,7 @@ const MENU: [(&str, &[(&str, &str)]); 7] = [
 ];
 impl App {
     pub(super) fn login_screen(&mut self, ctx: &Context) {
+        use Style::*;
         e::CentralPanel::default()
             .frame(Frame::new().fill(chrome(ctx.style().visuals.dark_mode)))
             .show(ctx, |ui| {
@@ -256,26 +318,11 @@ impl App {
                 );
                 let ink = ui.visuals().text_color();
                 let dim = muted(ui);
-                ui.painter().add(
-                    e::epaint::Shadow {
-                        offset: [0, 7],
-                        blur: 27,
-                        spread: 0,
-                        color: Color::from_black_alpha(21),
-                    }
-                    .as_shape(card, 10),
-                );
-                ui.painter().rect(
-                    card,
-                    10.,
-                    ui.visuals().window_fill,
-                    Stroke::new(1., edge(ui)),
-                    e::StrokeKind::Inside,
-                );
+                depth::bar_surface(ui, area, false);
+                depth::card(ui, card, 14);
                 let o = card.min + vec2(24., 24.);
                 let tile = xy(o, 0., 3., 36., 36.);
-                ui.painter()
-                    .rect_filled(tile, 8., ui.visuals().selection.bg_fill);
+                depth::tile(ui, tile, tint(ui));
                 text(
                     ui,
                     tile.center(),
@@ -323,24 +370,17 @@ impl App {
                     field.request_focus()
                 }
                 let enabled = !self.password.is_empty() && !self.saving;
-                let button = ui.place(
+                let button = control(
+                    ui,
                     xy(o, w - 148., 137., 100., 35.),
-                    Button::new(
-                        R::new(if self.saving {
-                            "登录中…"
-                        } else {
-                            "进入工作区"
-                        })
-                        .size(13.5)
-                        .color(Color::WHITE),
-                    )
-                    .fill(if enabled {
-                        BLUE
+                    if self.saving {
+                        "登录中…"
                     } else {
-                        BLUE.gamma_multiply(0.52)
-                    })
-                    .stroke(Stroke::NONE)
-                    .corner_radius(6.),
+                        "进入工作区"
+                    },
+                    "",
+                    if enabled { Primary } else { Disabled },
+                    13.5,
                 );
                 ui.painter_at(xy(o, 0., 130., w - 160., 48.)).text(
                     o + vec2(0., 154.),
@@ -438,6 +478,7 @@ impl App {
             .frame(Frame::new().fill(chrome(dark)))
             .show(ctx, |ui| {
                 let r = bar(ui, 52.);
+                depth::bar_surface(ui, r, false);
                 let o = r.min;
                 let w = r.width();
                 let start = if self.web { 18. } else { 86. };
@@ -462,22 +503,23 @@ impl App {
                 {
                     ctx.send_viewport_cmd(e::ViewportCommand::StartDrag)
                 }
-                mark(ui, o + vec2(start, 17.), 17., ui.visuals().text_color());
+                mark(ui, xy(o, start - 3., 13., 26., 26.));
                 wordmark(
                     ui,
-                    o + vec2(start + 27., 26.),
-                    13.,
+                    o + vec2(start + 31., 26.),
+                    13.5,
                     ui.visuals().text_color(),
                 );
-                ui.painter_at(brand).text(
-                    o + vec2(start + 95., 26.),
-                    Align2::LEFT_CENTER,
-                    title,
-                    FontId::proportional(11.7),
+                single_line(
+                    ui,
+                    brand.with_min_x(o.x + start + 104.),
+                    &title,
+                    11.7,
                     muted(ui),
+                    false,
                 );
                 let box_rect = xy(o, x, 10., width, 32.);
-                outline(ui, box_rect, ui.visuals().extreme_bg_color, edge(ui));
+                depth::well(ui, box_rect, ui.visuals().extreme_bg_color, edge(ui));
                 text(
                     ui,
                     box_rect.left_center() + vec2(17., 0.),
@@ -555,6 +597,7 @@ impl App {
             .frame(Frame::new().fill(ctx.style().visuals.panel_fill))
             .show(ctx, |ui| {
                 let r = bar(ui, 44.);
+                depth::bar_surface(ui, r, false);
                 let o = r.min;
                 let w = r.width();
                 let online = self
@@ -649,22 +692,19 @@ impl App {
                 sep(ui, x + 3.);
                 x += 12.;
                 let group = xy(o, x, 5., 130., 34.);
-                outline(ui, group, chrome(dark), soft(ui));
+                depth::well(ui, group, soft(ui), edge(ui));
                 for (i, icon, name, cmd) in [
                     (0, ic::TERMINAL, "终端", "终端"),
                     (1, ic::FOLDER, "文件", "文件管理"),
                 ] {
                     let rect = xy(group.min, 3. + 62. * i as f32, 3., 62., 28.);
                     let active = self.file_view == (i == 1);
-                    if active {
-                        outline(ui, rect, ui.visuals().panel_fill, soft(ui))
-                    }
                     if control(
                         ui,
                         rect,
                         &format!("{icon}  {name}"),
                         "",
-                        if active { Link } else { Tool },
+                        if active { On } else { Tool },
                         13.5,
                     )
                     .clicked()
@@ -716,13 +756,13 @@ impl App {
                     if name == "字号" {
                         end -= 57.;
                         let rect = xy(o, end, 7., 55., 30.);
-                        outline(ui, rect, ui.visuals().extreme_bg_color, edge(ui));
+
                         let resp = control(
                             ui,
                             rect,
                             &format!("{}px {}", self.font, ic::CARET_DOWN),
                             "终端字号",
-                            Tool,
+                            Outline,
                             12.,
                         );
                         e::Popup::menu(&resp).show(|ui| {
@@ -797,19 +837,22 @@ impl App {
             .show(ctx, |ui| {
                 let area = ui.available_rect_before_wrap();
                 let w = area.width();
+                let dark = ui.visuals().dark_mode;
+                let (top, bottom) = if dark {
+                    (Color::from_rgb(42, 49, 61), Color::from_rgb(30, 36, 45))
+                } else {
+                    (
+                        Color::from_rgb(244, 248, 253),
+                        Color::from_rgb(227, 234, 245),
+                    )
+                };
+                depth::gradient(ui, area, 0, top, bottom);
                 ui.set_min_width(w);
                 let o = area.min;
                 let h = area.height();
                 let label = ui.visuals().text_color();
                 let dim = muted(ui);
-                text(
-                    ui,
-                    o + vec2(16., 23.),
-                    Align2::LEFT_CENTER,
-                    "会话管理器",
-                    13.,
-                    label,
-                );
+                title_text(ui, xy(o, 16., 9., w - 66., 28.), "会话管理器", 14., label);
                 if control(
                     ui,
                     xy(o, w - 39., 10., 26., 26.),
@@ -823,7 +866,7 @@ impl App {
                     self.sidebar = false
                 }
                 let search = xy(o, 12., 46., w - 24., 34.);
-                outline(ui, search, ui.visuals().extreme_bg_color, edge(ui));
+                depth::well(ui, search, ui.visuals().extreme_bg_color, edge(ui));
                 text(
                     ui,
                     search.left_center() + vec2(16., 0.),
@@ -852,6 +895,7 @@ impl App {
                     self.search_focus = false
                 }
                 let width = (w - 26.) / 3.;
+                depth::well(ui, xy(o, 7., 86., w - 14., 37.), soft(ui), edge(ui));
                 for (i, (icon, name)) in [
                     (ic::SQUARES_FOUR, "全部会话"),
                     (ic::STAR, "收藏会话"),
@@ -948,17 +992,16 @@ impl App {
                                 ui,
                                 row.left_center() + vec2(27., 0.),
                                 Align2::LEFT_CENTER,
-                                ic::FOLDER,
+                                ic::FOLDER_OPEN,
                                 17.,
-                                dim,
+                                tint(ui),
                             );
-                            text(
+                            title_text(
                                 ui,
-                                row.left_center() + vec2(49., 0.),
-                                Align2::LEFT_CENTER,
+                                xy(row.min, 49., 0., row.width() - 52., row.height()),
                                 "所有会话",
-                                15.,
-                                dim,
+                                14.,
+                                label,
                             );
                             if root.clicked() {
                                 self.expanded = !self.expanded
@@ -999,29 +1042,37 @@ impl App {
                                             ui,
                                             r.left_center() + vec2(25., 0.),
                                             Align2::LEFT_CENTER,
-                                            ic::FOLDER,
-                                            15.,
+                                            if folded { ic::FOLDER } else { ic::FOLDER_OPEN },
+                                            16.,
+                                            tint(ui),
+                                        );
+                                        title_text(
+                                            ui,
+                                            xy(r.min, 46., 0., r.width() - 88., r.height()),
+                                            g,
+                                            13.5,
                                             dim,
                                         );
-                                        ui.painter_at(r.shrink2(vec2(39., 0.))).text(
-                                            r.left_center() + vec2(45., 0.),
-                                            Align2::LEFT_CENTER,
-                                            g,
-                                            FontId::proportional(14.5),
-                                            dim,
+                                        let count = items.len().to_string();
+                                        let chip = xy(r.min, r.width() - 35., 10., 28., 18.);
+                                        ui.painter().rect_filled(
+                                            chip,
+                                            9.,
+                                            dim.gamma_multiply(0.10),
                                         );
                                         text(
                                             ui,
-                                            r.right_center() - vec2(14., 0.),
-                                            Align2::RIGHT_CENTER,
-                                            &items.len().to_string(),
+                                            chip.center(),
+                                            Align2::CENTER_CENTER,
+                                            &count,
                                             11.5,
                                             dim,
                                         );
                                         if resp.clicked() && !self.collapsed.remove(g) {
                                             self.collapsed.insert(g.into());
                                         }
-                                        resp.context_menu(|ui| self.group_menu(ui, g));
+                                        resp.on_hover_text(g)
+                                            .context_menu(|ui| self.group_menu(ui, g));
                                     }
                                     if !folded {
                                         if items.is_empty() {
@@ -1131,7 +1182,17 @@ impl App {
     pub(super) fn welcome(&mut self, ui: &mut Ui) {
         use Style::*;
         let area = ui.available_rect_before_wrap();
-        let pad = if area.width() < 850. { 23. } else { 30. };
+        let pad = if area.width() < 600. { 16. } else { 26. };
+        let dark = ui.visuals().dark_mode;
+        let (top, bottom) = if dark {
+            (Color::from_rgb(31, 37, 47), Color::from_rgb(25, 30, 38))
+        } else {
+            (
+                Color::from_rgb(247, 250, 255),
+                Color::from_rgb(236, 241, 248),
+            )
+        };
+        depth::gradient(ui, area, 0, top, bottom);
         let o = area.min + vec2(pad, 0.);
         let width = area.width() - pad * 2.;
         let dim = muted(ui);
@@ -1145,12 +1206,12 @@ impl App {
                 .show(ui, |ui| {
                     let r = bar(ui, 131.);
                     let o = r.min;
-                    mark(ui, o + vec2(0., 26.), 30., tint(ui));
-                    wordmark(ui, o + vec2(39., 41.), 24., ink);
-                    if r.width() > 390. {
+                    mark(ui, xy(o, 1., 19., 44., 44.));
+                    wordmark(ui, o + vec2(57., 41.), 25., ink);
+                    if r.width() > 414. {
                         text(
                             ui,
-                            o + vec2(166., 41.),
+                            o + vec2(182., 41.),
                             Align2::LEFT_CENTER,
                             "SSH 终端与 SFTP 文件工作区",
                             14.,
@@ -1166,7 +1227,11 @@ impl App {
                             xy(o, x, 74., 99., 34.),
                             &format!("{icon}  {op}"),
                             "",
-                            Outline,
+                            if op == "新建会话" {
+                                Primary
+                            } else {
+                                Outline
+                            },
                             13.5,
                         )
                         .clicked()
@@ -1174,7 +1239,7 @@ impl App {
                             self.action(op)
                         }
                     }
-                    rule(ui, r.bottom() - 1., o.x, r.width());
+
                     let saved = list(&self.state()["sessions"]).to_vec();
                     let mut recent: Vec<_> = saved
                         .iter()
@@ -1195,39 +1260,53 @@ impl App {
                             "已保存的会话",
                             &saved,
                             8,
-                            "使用工具栏的“新建会话”添加 SSH 服务器，或导入已有配置。",
+                            "新建 SSH 会话，或导入已有配置。",
                         ),
                     ] {
-                        let header = bar(ui, 48.);
-                        let pt = header.left_center() + vec2(0., 5.);
-                        text(ui, pt, Align2::LEFT_CENTER, icon, 16., ink);
-                        text(ui, pt + vec2(21., 0.), Align2::LEFT_CENTER, label, 13., ink);
-                        if limit == 8 {
-                            text(
-                                ui,
-                                pt + vec2(119., 0.),
-                                Align2::LEFT_CENTER,
-                                &saved.len().to_string(),
-                                12.,
-                                dim,
-                            )
-                        }
+                        let header = bar(ui, 46.);
+                        let height = if data.is_empty() {
+                            51.
+                        } else {
+                            data.len().min(limit) as f32 * 46. + 6.
+                        };
+                        let card = header.with_max_y(header.bottom() + height);
+                        depth::card(ui, card, 13);
+                        let pt = header.left_center() + vec2(17., 0.);
+                        text(ui, pt, Align2::LEFT_CENTER, icon, 18., tint(ui));
+                        title_text(
+                            ui,
+                            xy(header.min, 43., 0., header.width() - 105., 46.),
+                            label,
+                            14.,
+                            ink,
+                        );
+                        let badge = xy(header.min, header.width() - 50., 13., 33., 20.);
+                        ui.painter()
+                            .rect_filled(badge, 10., ui.visuals().selection.bg_fill);
+                        text(
+                            ui,
+                            badge.center(),
+                            Align2::CENTER_CENTER,
+                            &data.len().to_string(),
+                            12.,
+                            tint(ui),
+                        );
+                        rule(
+                            ui,
+                            header.bottom(),
+                            header.left() + 16.,
+                            header.width() - 32.,
+                        );
                         if data.is_empty() {
-                            let h = bar(ui, 48.);
-                            text(
-                                ui,
-                                h.left_center() - vec2(0., 4.),
-                                Align2::LEFT_CENTER,
-                                note,
-                                13.5,
-                                dim,
-                            );
+                            let empty = bar(ui, height);
+                            single_line(ui, empty.shrink2(vec2(18., 0.)), note, 13., dim, false);
                         }
                         for session in data.iter().take(limit) {
-                            let (rect, res) = ui.allocate_exact_size(
-                                vec2(ui.available_width().min(740.), 39.),
+                            let (row, res) = ui.allocate_exact_size(
+                                vec2(ui.available_width(), 46.),
                                 Sense::click(),
                             );
+                            let rect = row.shrink2(vec2(8., 3.));
                             if res.hovered() {
                                 ui.painter()
                                     .rect_filled(rect, 6., ui.visuals().selection.bg_fill);
@@ -1250,28 +1329,54 @@ impl App {
                                     dim,
                                 )
                             }
-                            ui.painter_at(xy(rect.min, 35., 0., 150., 39.)).text(
-                                pt + vec2(36., 0.),
-                                Align2::LEFT_CENTER,
-                                format!("{} · SSH", t(&session["name"])),
-                                FontId::proportional(13.),
+                            let wide = rect.width() > 375.;
+                            let name_width = if wide {
+                                (rect.width() * 0.39).min(365.)
+                            } else {
+                                rect.width() - 75.
+                            };
+                            title_text(
+                                ui,
+                                xy(rect.min, 42., 0., name_width, 40.),
+                                t(&session["name"]),
+                                13.5,
                                 ink,
                             );
-                            let addr =
-                                format!("{}@{}", t(&session["username"]), t(&session["host"]));
-                            let addr = if limit == 6 {
-                                format!("{}:{}", addr, session["port"])
-                            } else {
-                                addr
-                            };
-                            if rect.width() > 260. {
-                                ui.painter_at(rect.shrink2(vec2(34., 0.))).text(
-                                    pt + vec2(195., 0.),
-                                    Align2::LEFT_CENTER,
-                                    addr,
-                                    FontId::proportional(12.),
-                                    dim,
+                            if wide {
+                                let addr = format!(
+                                    "{}@{}:{}",
+                                    t(&session["username"]),
+                                    t(&session["host"]),
+                                    session["port"]
                                 );
+                                let x = name_width + 58.;
+                                let ssh = rect.width() > 520.;
+                                single_line(
+                                    ui,
+                                    xy(
+                                        rect.min,
+                                        x,
+                                        0.,
+                                        rect.width() - x - if ssh { 95. } else { 32. },
+                                        40.,
+                                    ),
+                                    &addr,
+                                    12.,
+                                    dim,
+                                    false,
+                                );
+                                if ssh {
+                                    let protocol = xy(rect.min, rect.width() - 85., 10., 44., 20.);
+                                    ui.painter().rect_filled(protocol, 6., chrome(dark));
+                                    text(
+                                        ui,
+                                        protocol.center(),
+                                        Align2::CENTER_CENTER,
+                                        "SSH",
+                                        11.,
+                                        dim,
+                                    );
+                                }
                             }
                             text(
                                 ui,
@@ -1281,12 +1386,15 @@ impl App {
                                 12.,
                                 dim,
                             );
-                            rule(ui, rect.bottom(), rect.min.x, rect.width());
+
                             if res.on_hover_cursor(e::CursorIcon::PointingHand).clicked() {
                                 self.connect(session, None)
                             }
                         }
-                        ui.add_space(20.);
+                        if !data.is_empty() {
+                            ui.add_space(6.);
+                        }
+                        ui.add_space(18.);
                     }
                     let gap = (ui.available_height() - 41.).max(0.);
                     ui.add_space(gap);
@@ -1326,6 +1434,7 @@ impl App {
             .frame(Frame::new().fill(chrome(ctx.style().visuals.dark_mode)))
             .show(ctx, |ui| {
                 let r = bar(ui, 27.);
+                depth::bar_surface(ui, r, false);
                 let dim = muted(ui);
                 let current = self.current().map(|i| &self.tabs[i]);
                 let status = current.map(|tab| tab.status).unwrap_or("未连接");
@@ -1470,6 +1579,7 @@ impl App {
             .frame(Frame::new().fill(bg))
             .show(ctx, |ui| {
                 let r = bar(ui, 35.);
+                depth::bar_surface(ui, r, false);
                 let o = r.min;
                 if control(
                     ui,

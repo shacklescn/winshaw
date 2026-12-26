@@ -183,6 +183,7 @@ impl App {
         }
         use Style::*;
         let r = bar(ui, 42.);
+        depth::bar_surface(ui, r, false);
         let o = r.min;
         let w = r.width();
         text(
@@ -374,15 +375,7 @@ impl App {
         let o = r.min;
         let w = r.width();
         let badge = xy(o, 12., 16., 29., 29.);
-        ui.painter().rect_filled(
-            badge,
-            7.,
-            if remote {
-                ui.visuals().selection.bg_fill
-            } else {
-                soft(ui)
-            },
-        );
+        depth::tile(ui, badge, if remote { tint(ui) } else { dim });
         text(
             ui,
             badge.center(),
@@ -473,7 +466,7 @@ impl App {
             go = Some(format!("{}/..", pane.path.trim_end_matches('/')))
         }
         let path = xy(o, 58., 59., w - 125., 29.);
-        outline(ui, path, ui.visuals().extreme_bg_color, edge(ui));
+        depth::well(ui, path, ui.visuals().extreme_bg_color, edge(ui));
         if ready {
             let r = ui.place(
                 path.shrink2(vec2(8., 2.)),
@@ -545,8 +538,7 @@ impl App {
             });
         }
         let tools = bar(ui, 34.);
-        ui.painter()
-            .rect_filled(tools, 0., chrome(ui.visuals().dark_mode));
+        depth::bar_surface(ui, tools, false);
         rule(ui, tools.top(), o.x, w);
         rule(ui, tools.bottom(), o.x, w);
         for (k, (icon, label, op)) in [
@@ -577,9 +569,21 @@ impl App {
             }
         }
         let search = xy(tools.min, w - 158., 4., 150., 26.);
+        if ready {
+            depth::well(
+                ui,
+                search,
+                ui.visuals().extreme_bg_color,
+                if pane.filter.is_empty() {
+                    edge(ui)
+                } else {
+                    tint(ui)
+                },
+            );
+        }
         text(
             ui,
-            search.left_center() + vec2(8., 0.),
+            search.left_center() + vec2(11., 0.),
             e::Align2::CENTER_CENTER,
             ic::MAGNIFYING_GLASS,
             14.,
@@ -733,8 +737,19 @@ impl App {
                     e::Sense::click_and_drag(),
                 );
                 let p = ui.painter_at(rect);
-                if pane.selected.contains(path) || r.hovered() {
-                    p.rect_filled(rect, 4., ui.visuals().selection.bg_fill);
+                if pane.selected.contains(path) {
+                    p.rect_filled(rect, 5., ui.visuals().selection.bg_fill);
+                    p.rect_filled(xy(rect.min, 2., 6., 3., 22.), 1.5, tint(ui));
+                } else if r.hovered() || n % 2 == 1 {
+                    p.rect_filled(
+                        rect,
+                        4.,
+                        if r.hovered() {
+                            soft(ui)
+                        } else {
+                            chrome(ui.visuals().dark_mode).gamma_multiply(0.63)
+                        },
+                    );
                 }
                 let pt = rect.left_center();
                 p.text(

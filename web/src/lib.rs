@@ -8,18 +8,19 @@ use serde_json::{json, Value as V};
 use std::collections::{HashMap, HashSet, VecDeque};
 mod chrome;
 use chrome::*;
+mod depth;
 mod dialogs;
 mod files;
 mod terminal;
 use files::Pane;
 use terminal::Tab;
 include!(concat!(env!("OUT_DIR"), "/systems.rs"));
-const BLUE: Color = Color::from_rgb(40, 100, 215);
+const BLUE: Color = Color::from_rgb(32, 95, 208);
 const GREEN: Color = Color::from_rgb(28, 175, 131);
-const DIM: Color = Color::from_rgb(92, 104, 122);
-const INK: Color = Color::from_rgb(37, 45, 58);
-const BG: Color = Color::from_rgb(244, 245, 247);
-const EDGE: Color = Color::from_rgb(213, 218, 227);
+const DIM: Color = Color::from_rgb(83, 100, 123);
+const INK: Color = Color::from_rgb(28, 41, 62);
+const BG: Color = Color::from_rgb(241, 244, 249);
+const EDGE: Color = Color::from_rgb(202, 211, 225);
 fn t(v: &V) -> &str {
     v.as_str().unwrap_or_default()
 }
@@ -106,13 +107,19 @@ fn apply_theme(ctx: &Context, dark: bool) {
     visual.widgets.inactive.corner_radius = 6.into();
     visual.widgets.hovered.corner_radius = 6.into();
     visual.widgets.active.corner_radius = 6.into();
-    visual.window_corner_radius = 8.into();
+    visual.window_corner_radius = 13.into();
+    visual.window_shadow = depth::shadow(dark, 12, 38, 70);
+    visual.popup_shadow = depth::shadow(dark, 5, 18, 50);
+    visual.window_stroke = Stroke::new(1., if dark { Color::from_gray(87) } else { EDGE });
     if dark {
         visual.panel_fill = Color::from_rgb(32, 35, 41);
         visual.window_fill = Color::from_rgb(41, 46, 54);
         visual.extreme_bg_color = Color::from_rgb(32, 36, 43);
         visual.override_text_color = Some(Color::from_rgb(237, 240, 245));
         visual.widgets.noninteractive.bg_stroke = Stroke::new(1., Color::from_rgb(66, 74, 86));
+        visual.widgets.inactive.bg_fill = Color::from_rgb(52, 60, 72);
+        visual.widgets.inactive.weak_bg_fill = visual.widgets.inactive.bg_fill;
+        visual.widgets.inactive.bg_stroke = Stroke::new(1., Color::from_rgb(77, 86, 103));
     }
     if !dark {
         visual.panel_fill = Color::WHITE;
@@ -201,9 +208,11 @@ impl App {
         for f in [e::FontFamily::Proportional, e::FontFamily::Monospace] {
             fonts.families.get_mut(&f).unwrap().push("Noto".into())
         }
-        fonts
-            .families
-            .insert(e::FontFamily::Name("Brand".into()), vec!["Noto".into()]);
+        // Use one face for Latin, CJK and digits in names. Retain symbol fallbacks.
+        let mut titles = fonts.families[&e::FontFamily::Proportional].clone();
+        titles.retain(|name| name != "Noto");
+        titles.insert(0, "Noto".into());
+        fonts.families.insert(title_family(), titles);
         ctx.set_fonts(fonts);
         apply_theme(ctx, false);
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
@@ -636,8 +645,10 @@ impl App {
         let current = self
             .current()
             .is_some_and(|i| self.tabs[i].session == s["id"]);
-        if current || r.hovered() {
-            p.rect_filled(rect, 6., ui.visuals().selection.bg_fill);
+        if current {
+            depth::button(ui, rect.shrink(1.), Style::On, &r);
+        } else if r.hovered() {
+            p.rect_filled(rect.shrink(1.), 7., ui.visuals().selection.bg_fill);
         }
         let pt = rect.left_center() + vec2(24., 0.);
         if let Some(tex) = icon {
@@ -653,42 +664,61 @@ impl App {
                 e::Align2::CENTER_CENTER,
                 ic::MONITOR,
                 e::FontId::proportional(21.),
-                BLUE,
+                tint(ui),
             );
         }
-        p.text(
-            pt + vec2(22., -10.),
-            e::Align2::LEFT_CENTER,
-            format!(
-                "{}{}",
-                if s["favorite"] == true { "★ " } else { "" },
-                t(&s["name"])
-            ),
-            e::FontId::proportional(14.),
+        let mut name = xy(rect.min, 46., 4., rect.width() - 65., 23.);
+        if s["favorite"] == true {
+            text(
+                ui,
+                name.left_center(),
+                e::Align2::LEFT_CENTER,
+                "★",
+                13.,
+                Color::from_rgb(221, 145, 16),
+            );
+            name.min.x += 16.;
+        }
+        title_text(
+            ui,
+            name,
+            t(&s["name"]),
+            14.,
             if current {
-                BLUE
+                tint(ui)
             } else {
                 ui.visuals().text_color()
             },
         );
-        p.text(
-            pt + vec2(22., 10.),
-            e::Align2::LEFT_CENTER,
-            format!("{}@{}", t(&s["username"]), t(&s["host"])),
-            e::FontId::proportional(11.5),
+        single_line(
+            ui,
+            xy(rect.min, 46., 27., rect.width() - 65., 19.),
+            &format!("{}@{}", t(&s["username"]), t(&s["host"])),
+            11.5,
             muted(ui),
+            false,
         );
         if self
             .tabs
             .iter()
             .any(|tab| tab.session == s["id"] && tab.status == "已连接")
         {
-            p.circle_filled(rect.right_center() - vec2(9., 0.), 3.5, GREEN);
+            depth::indicator(&p, rect.right_center() - vec2(11., 0.), GREEN);
         }
         if r.double_clicked() {
             self.connect(s, None)
         }
-        r.on_hover_text("双击连接 · 右键管理").context_menu(|ui| {
+        r.on_hover_ui(|ui| {
+            ui.label(R::new(t(&s["name"])).family(title_family()).strong());
+            ui.label(format!(
+                "{}@{}:{}",
+                t(&s["username"]),
+                t(&s["host"]),
+                s["port"]
+            ));
+            ui.weak("双击连接 · 右键管理");
+        })
+        .context_menu(|ui| {
             for action in ["连接", "编辑会话", "复制会话", "切换收藏", "删除会话"]
             {
                 if ui.button(action).clicked() {

@@ -149,6 +149,7 @@ impl App {
             .frame(Frame::new().fill(chrome(ctx.style().visuals.dark_mode)))
             .show(ctx, |ui| {
                 let area = ui.available_rect_before_wrap();
+                depth::bar_surface(ui, area, true);
                 ui.spacing_mut().item_spacing = vec2(3., 0.);
                 let mut plus = false;
                 ui.add_space(6.);
@@ -170,7 +171,7 @@ impl App {
                                         .painter()
                                         .layout_no_wrap(
                                             name.into(),
-                                            FontId::proportional(13.6),
+                                            FontId::new(13.5, title_family()),
                                             muted(ui),
                                         )
                                         .size()
@@ -181,29 +182,35 @@ impl App {
                                         .allocate_exact_size(vec2(w, 37.), Sense::click_and_drag());
                                     let p = ui.painter_at(rect);
                                     if selected || r.hovered() {
-                                        p.rect_filled(
-                                            rect,
-                                            e::CornerRadius {
-                                                nw: 7,
-                                                ne: 7,
-                                                sw: 0,
-                                                se: 0,
-                                            },
-                                            ui.visuals().panel_fill,
-                                        );
+                                        let face = rect
+                                            .shrink2(vec2(1., 0.))
+                                            .with_max_y(rect.bottom() - 5.);
+                                        if selected {
+                                            depth::button(ui, face, Style::Outline, &r);
+                                            p.rect_filled(
+                                                xy(
+                                                    face.min,
+                                                    11.,
+                                                    face.height() - 2.,
+                                                    face.width() - 22.,
+                                                    2.,
+                                                ),
+                                                1.,
+                                                tint(ui),
+                                            );
+                                        } else {
+                                            p.rect_filled(
+                                                face,
+                                                7.,
+                                                ui.visuals().panel_fill.gamma_multiply(0.65),
+                                            );
+                                        }
                                     }
-                                    if selected {
-                                        p.hline(
-                                            rect.x_range(),
-                                            rect.bottom() - 1.,
-                                            Stroke::new(2., tint(ui)),
-                                        );
-                                    }
-                                    let x = rect.right_center() - vec2(15., 1.);
+                                    let x = rect.right_center() - vec2(15., 2.5);
                                     if let Some(tab) = tab {
-                                        p.circle_filled(
-                                            rect.left_center() + vec2(15., -1.),
-                                            3.,
+                                        depth::indicator(
+                                            &p,
+                                            rect.left_center() + vec2(15., -2.5),
                                             if tab.status == "已连接" {
                                                 GREEN
                                             } else {
@@ -219,20 +226,25 @@ impl App {
                                         );
                                     } else {
                                         p.text(
-                                            rect.left_center() + vec2(20., -1.),
+                                            rect.left_center() + vec2(20., -2.5),
                                             e::Align2::CENTER_CENTER,
                                             ic::TERMINAL,
                                             FontId::proportional(15.),
                                             ui.visuals().text_color(),
                                         );
                                     }
-                                    ui.painter_at(rect.shrink2(vec2(24., 0.))).text(
-                                        rect.left_center()
-                                            + vec2(if tab.is_some() { 26. } else { 36. }, -1.),
-                                        e::Align2::LEFT_CENTER,
+                                    let start = if tab.is_some() { 26. } else { 36. };
+                                    single_line(
+                                        ui,
+                                        xy(rect.min, start, 0., w - start - 24., 32.),
                                         name,
-                                        FontId::proportional(13.5),
-                                        ui.visuals().text_color(),
+                                        13.5,
+                                        if selected {
+                                            ui.visuals().text_color()
+                                        } else {
+                                            muted(ui)
+                                        },
+                                        selected,
                                     );
                                     let Some(tab) = tab else { continue };
                                     if r.clicked() {
@@ -462,6 +474,24 @@ impl App {
         let dark = true;
         let p = ui.painter_at(area);
         p.rect_filled(area, 0., bg);
+        let header = area.with_max_y(inner.top() - 2.);
+        depth::gradient(
+            ui,
+            header,
+            0,
+            Color::from_rgb(53, 65, 76),
+            Color::from_rgb(41, 51, 62),
+        );
+        p.hline(
+            header.x_range(),
+            header.top() + 0.5,
+            Stroke::new(1., Color::from_white_alpha(25)),
+        );
+        p.hline(
+            header.x_range(),
+            header.bottom(),
+            Stroke::new(1., Color::from_black_alpha(66)),
+        );
         let tab = &self.tabs[index];
         let session = self.session(&tab.session);
         let title = if session.is_null() {
@@ -470,9 +500,9 @@ impl App {
             format!("{}@{}", t(&session["username"]), t(&session["host"]))
         };
         let top = area.min + vec2(15., 16.5);
-        p.circle_filled(
+        depth::indicator(
+            &p,
             top,
-            3.,
             if tab.status == "已连接" {
                 Color::from_rgb(89, 197, 143)
             } else {
@@ -536,17 +566,7 @@ impl App {
             let retry = ui
                 .interact(rect, ui.id().with(("retry-login", &id)), Sense::click())
                 .on_hover_cursor(e::CursorIcon::PointingHand);
-            p.rect(
-                rect,
-                7.,
-                if retry.hovered() {
-                    Color::from_rgb(57, 113, 222)
-                } else {
-                    BLUE
-                },
-                Stroke::new(1., Color::from_white_alpha(20)),
-                e::StrokeKind::Inside,
-            );
+            depth::button(ui, rect, Style::Primary, &retry);
             p.text(
                 rect.center(),
                 e::Align2::CENTER_CENTER,

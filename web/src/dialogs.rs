@@ -1,4 +1,34 @@
 use super::*;
+fn footer(ui: &Ui, foot: e::Rect) {
+    let corners = e::CornerRadius {
+        sw: 13,
+        se: 13,
+        nw: 0,
+        ne: 0,
+    };
+    depth::gradient(
+        ui,
+        foot,
+        corners,
+        ui.visuals().window_fill,
+        chrome(ui.visuals().dark_mode),
+    );
+}
+fn modal(ctx: &Context, id: e::Id) -> e::Modal {
+    let dark = ctx.style().visuals.dark_mode;
+    e::Modal::new(id)
+        .backdrop_color(Color::from_rgba_unmultiplied(
+            10,
+            20,
+            40,
+            if dark { 122 } else { 84 },
+        ))
+        .frame(
+            Frame::window(&ctx.style())
+                .inner_margin(0)
+                .corner_radius(13.),
+        )
+}
 
 #[derive(Default)]
 pub(super) struct Credential {
@@ -25,181 +55,166 @@ impl Credential {
         };
         let mut result = None;
         let w = (ctx.screen_rect().width() - 48.).clamp(280., 424.);
-        let modal = e::Modal::new(e::Id::new(("credential", id)))
-            .frame(
-                Frame::window(&ctx.style())
-                    .inner_margin(0)
-                    .corner_radius(13.),
-            )
-            .show(ctx, |ui| {
-                ui.set_width(w);
-                let ink = ui.visuals().text_color();
-                let dim = muted(ui);
-                let header = bar(ui, 80.);
-                let icon = xy(header.min, 22., 22., 40., 40.);
-                ui.painter()
-                    .rect_filled(icon, 11., ui.visuals().selection.bg_fill);
-                text(
-                    ui,
-                    icon.center(),
-                    e::Align2::CENTER_CENTER,
-                    if d["kind"] == "key" {
-                        ic::KEY
-                    } else {
-                        ic::LOCK_KEY
-                    },
-                    23.,
-                    tint(ui),
-                );
-                text(
-                    ui,
-                    header.min + vec2(75., 30.),
-                    e::Align2::LEFT_CENTER,
-                    title,
-                    16.,
-                    ink,
-                );
-                let account = t(&d["message"]);
-                let name = t(&d["title"]);
-                let subtitle = if name.is_empty() {
-                    account.to_owned()
+        let modal = modal(ctx, e::Id::new(("credential", id))).show(ctx, |ui| {
+            ui.set_width(w);
+            let ink = ui.visuals().text_color();
+            let dim = muted(ui);
+            let header = bar(ui, 80.);
+            let icon = xy(header.min, 22., 22., 40., 40.);
+            depth::tile(ui, icon, tint(ui));
+            text(
+                ui,
+                icon.center(),
+                e::Align2::CENTER_CENTER,
+                if d["kind"] == "key" {
+                    ic::KEY
                 } else {
-                    format!("{name}  ·  {account}")
-                };
-                let subtitle_rect = xy(header.min, 75., 40., w - 96., 23.);
-                ui.scope_builder(
-                    e::UiBuilder::new()
-                        .max_rect(subtitle_rect)
-                        .layout(e::Layout::left_to_right(Align::Center)),
-                    |ui| {
-                        ui.add(e::Label::new(R::new(&subtitle).size(12.5).color(dim)).truncate())
-                            .on_hover_text(subtitle);
-                    },
-                );
-                ui.advance_cursor_after_rect(header);
-                if d["kind"] == "interactive" && !t(&d["detail"]).trim().is_empty() {
-                    Frame::new()
-                        .inner_margin(e::Margin::symmetric(22, 5))
-                        .show(ui, |ui| {
-                            ui.set_width(w - 44.);
-                            ScrollArea::vertical().max_height(96.).show(ui, |ui| {
-                                ui.label(R::new(t(&d["detail"]).trim()).size(13.).color(dim));
-                            });
-                        });
-                }
-                let row = bar(ui, 94.);
-                text(
-                    ui,
-                    row.min + vec2(22., 12.),
-                    e::Align2::LEFT_CENTER,
-                    label,
-                    13.,
-                    ink,
-                );
-                let frame = xy(row.min, 22., 28., w - 44., 38.);
-                let editor_id = ui.id().with(("secret", id));
-                let focused = ui.memory(|m| m.has_focus(editor_id)) || new_prompt;
-                if focused {
-                    ui.painter()
-                        .rect_filled(frame.expand(3.), 9., tint(ui).gamma_multiply(0.14));
-                }
-                outline(
-                    ui,
-                    frame,
-                    ui.visuals().extreme_bg_color,
-                    if focused { tint(ui) } else { edge(ui) },
-                );
-                let r = ui.place(
-                    xy(frame.min, 11., 1., frame.width() - 51., 36.),
-                    TextEdit::singleline(&mut self.value)
-                        .id(editor_id)
-                        .password(!self.reveal)
-                        .frame(false)
-                        .vertical_align(Align::Center)
-                        .min_size(vec2(0., 36.))
-                        .margin(vec2(0., 0.))
-                        .font(e::FontId::proportional(14.))
-                        .hint_text(R::new(hint).size(13.).color(dim.gamma_multiply(0.8)))
-                        .desired_width(f32::INFINITY),
-                );
-                if new_prompt {
-                    r.request_focus();
-                }
-                let eye =
-                    e::Rect::from_center_size(frame.right_center() - vec2(20., 0.), vec2(30., 30.));
-                if control(
-                    ui,
-                    eye,
-                    if self.reveal { ic::EYE_SLASH } else { ic::EYE },
-                    if self.reveal {
-                        "隐藏输入"
-                    } else {
-                        "显示输入"
-                    },
-                    Style::Tool,
-                    18.,
-                )
-                .clicked()
-                {
-                    self.reveal = !self.reveal;
-                    r.request_focus();
-                }
-                let foot = bar(ui, 65.);
-                ui.painter().rect_filled(
-                    foot,
-                    e::CornerRadius {
-                        nw: 0,
-                        ne: 0,
-                        sw: 13,
-                        se: 13,
-                    },
-                    chrome(ui.visuals().dark_mode),
-                );
-                rule(ui, foot.top(), foot.left(), w);
-                text(
-                    ui,
-                    foot.left_center() + vec2(22., 0.),
-                    e::Align2::LEFT_CENTER,
-                    ic::SHIELD_CHECK,
-                    15.,
-                    dim,
-                );
-                text(
-                    ui,
-                    foot.left_center() + vec2(42., 0.),
-                    e::Align2::LEFT_CENTER,
-                    "仅本次使用",
-                    12.,
-                    dim,
-                );
-                if control(
-                    ui,
-                    xy(foot.min, w - 176., 15., 67., 34.),
-                    "取消",
-                    "Esc",
-                    Style::Outline,
-                    13.,
-                )
-                .clicked()
-                {
-                    result = Some(false);
-                }
-                if ui
-                    .place(
-                        xy(foot.min, w - 100., 15., 78., 34.),
-                        Button::new(R::new(submit).color(Color::WHITE).size(13.5))
-                            .fill(BLUE)
-                            .stroke(Stroke::NONE)
-                            .corner_radius(7.),
+                    ic::LOCK_KEY
+                },
+                23.,
+                tint(ui),
+            );
+            title_text(ui, xy(header.min, 75., 15., w - 96., 30.), title, 16., ink);
+            let account = t(&d["message"]);
+            let name = t(&d["title"]);
+            let subtitle = if name.is_empty() {
+                account.to_owned()
+            } else {
+                format!("{name}  ·  {account}")
+            };
+            let subtitle_rect = xy(header.min, 75., 40., w - 96., 23.);
+            ui.scope_builder(
+                e::UiBuilder::new()
+                    .max_rect(subtitle_rect)
+                    .layout(e::Layout::left_to_right(Align::Center)),
+                |ui| {
+                    ui.add(
+                        e::Label::new(
+                            R::new(&subtitle)
+                                .family(title_family())
+                                .size(12.5)
+                                .color(dim),
+                        )
+                        .truncate(),
                     )
-                    .clicked()
-                    || (!new_prompt
-                        && (r.has_focus() || r.lost_focus())
-                        && ui.input(|i| i.key_pressed(e::Key::Enter)))
-                {
-                    result = Some(true);
-                }
-            });
+                    .on_hover_text(subtitle);
+                },
+            );
+            ui.advance_cursor_after_rect(header);
+            if d["kind"] == "interactive" && !t(&d["detail"]).trim().is_empty() {
+                Frame::new()
+                    .inner_margin(e::Margin::symmetric(22, 5))
+                    .show(ui, |ui| {
+                        ui.set_width(w - 44.);
+                        ScrollArea::vertical().max_height(96.).show(ui, |ui| {
+                            ui.label(R::new(t(&d["detail"]).trim()).size(13.).color(dim));
+                        });
+                    });
+            }
+            let row = bar(ui, 94.);
+            text(
+                ui,
+                row.min + vec2(22., 12.),
+                e::Align2::LEFT_CENTER,
+                label,
+                13.,
+                ink,
+            );
+            let frame = xy(row.min, 22., 28., w - 44., 38.);
+            let editor_id = ui.id().with(("secret", id));
+            let focused = ui.memory(|m| m.has_focus(editor_id)) || new_prompt;
+            if focused {
+                ui.painter()
+                    .rect_filled(frame.expand(3.), 9., tint(ui).gamma_multiply(0.14));
+            }
+            depth::well(
+                ui,
+                frame,
+                ui.visuals().extreme_bg_color,
+                if focused { tint(ui) } else { edge(ui) },
+            );
+            let r = ui.place(
+                xy(frame.min, 11., 1., frame.width() - 51., 36.),
+                TextEdit::singleline(&mut self.value)
+                    .id(editor_id)
+                    .password(!self.reveal)
+                    .frame(false)
+                    .vertical_align(Align::Center)
+                    .min_size(vec2(0., 36.))
+                    .margin(vec2(0., 0.))
+                    .font(e::FontId::proportional(14.))
+                    .hint_text(R::new(hint).size(13.).color(dim.gamma_multiply(0.8)))
+                    .desired_width(f32::INFINITY),
+            );
+            if new_prompt {
+                r.request_focus();
+            }
+            let eye =
+                e::Rect::from_center_size(frame.right_center() - vec2(20., 0.), vec2(30., 30.));
+            if control(
+                ui,
+                eye,
+                if self.reveal { ic::EYE_SLASH } else { ic::EYE },
+                if self.reveal {
+                    "隐藏输入"
+                } else {
+                    "显示输入"
+                },
+                Style::Tool,
+                18.,
+            )
+            .clicked()
+            {
+                self.reveal = !self.reveal;
+                r.request_focus();
+            }
+            let foot = bar(ui, 65.);
+            footer(ui, foot);
+            rule(ui, foot.top(), foot.left(), w);
+            text(
+                ui,
+                foot.left_center() + vec2(22., 0.),
+                e::Align2::LEFT_CENTER,
+                ic::SHIELD_CHECK,
+                15.,
+                dim,
+            );
+            text(
+                ui,
+                foot.left_center() + vec2(42., 0.),
+                e::Align2::LEFT_CENTER,
+                "仅本次使用",
+                12.,
+                dim,
+            );
+            if control(
+                ui,
+                xy(foot.min, w - 176., 15., 67., 34.),
+                "取消",
+                "Esc",
+                Style::Outline,
+                13.,
+            )
+            .clicked()
+            {
+                result = Some(false);
+            }
+            if control(
+                ui,
+                xy(foot.min, w - 100., 15., 78., 34.),
+                submit,
+                "",
+                Style::Primary,
+                13.5,
+            )
+            .clicked()
+                || (!new_prompt
+                    && (r.has_focus() || r.lost_focus())
+                    && ui.input(|i| i.key_pressed(e::Key::Enter)))
+            {
+                result = Some(true);
+            }
+        });
         if modal.should_close()
             || ctx.input_mut(|i| i.consume_key(e::Modifiers::COMMAND, e::Key::W))
         {
@@ -228,128 +243,111 @@ fn notice(ctx: &Context, prompt: Option<&V>, message: &str) -> Option<bool> {
     let detail = t(&d["detail"]);
     let id = e::Id::new(("notice", prompt.map(|p| t(&p["id"]))));
     let mut result = None;
-    let m = e::Modal::new(id)
-        .frame(
-            Frame::window(&ctx.style())
-                .inner_margin(0)
-                .corner_radius(13.),
+    let m = modal(ctx, id).show(ctx, |ui| {
+        ui.set_width(width);
+        let dim = muted(ui);
+        let head = bar(ui, 73.);
+        let tile = xy(head.min, 22., 20., 38., 38.);
+        let accent = if warning {
+            Color::from_rgb(217, 115, 32)
+        } else {
+            tint(ui)
+        };
+        let icon = if warning {
+            ic::SHIELD_WARNING
+        } else if !detail.is_empty() {
+            ic::SHIELD_CHECK
+        } else {
+            ic::INFO
+        };
+        depth::tile(ui, tile, accent);
+        text(
+            ui,
+            tile.center(),
+            e::Align2::CENTER_CENTER,
+            icon,
+            22.,
+            accent,
+        );
+        title_text(
+            ui,
+            xy(head.min, 73., 23., width - 88., 32.),
+            title,
+            16.,
+            ui.visuals().text_color(),
+        );
+        Frame::new()
+            .inner_margin(e::Margin {
+                left: 22,
+                right: 22,
+                top: 0,
+                bottom: 22,
+            })
+            .show(ui, |ui| {
+                ui.set_width(width - 44.);
+                ScrollArea::vertical()
+                    .max_height((ctx.screen_rect().height() - 210.).clamp(78., 340.))
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.add(
+                            e::Label::new(R::new(message).size(14.))
+                                .wrap()
+                                .selectable(true),
+                        );
+                        if !detail.is_empty() {
+                            ui.add_space(13.);
+                            Frame::new()
+                                .inner_margin(12)
+                                .corner_radius(7.)
+                                .fill(chrome(ui.visuals().dark_mode))
+                                .show(ui, |ui| {
+                                    ui.set_width(width - 68.);
+                                    ui.add(
+                                        e::Label::new(R::new(detail).color(dim).size(13.))
+                                            .wrap()
+                                            .selectable(true),
+                                    );
+                                });
+                        }
+                    });
+            });
+        let foot = bar(ui, 64.);
+        footer(ui, foot);
+        rule(ui, foot.top(), foot.left(), width);
+        let w = if ok.chars().count() > 6 {
+            136.
+        } else if ok.chars().count() > 4 {
+            106.
+        } else {
+            80.
+        };
+        let x = width - w - 22.;
+        if confirm
+            && control(
+                ui,
+                xy(foot.min, x - 96., 15., 86., 34.),
+                cancel,
+                "Esc",
+                Style::Outline,
+                13.,
+            )
+            .clicked()
+        {
+            result = Some(false);
+        }
+        if control(
+            ui,
+            xy(foot.min, x, 15., w, 34.),
+            ok,
+            "",
+            Style::Primary,
+            13.5,
         )
-        .show(ctx, |ui| {
-            ui.set_width(width);
-            let dim = muted(ui);
-            let head = bar(ui, 73.);
-            let tile = xy(head.min, 22., 20., 38., 38.);
-            let accent = if warning {
-                Color::from_rgb(217, 115, 32)
-            } else {
-                tint(ui)
-            };
-            let icon = if warning {
-                ic::SHIELD_WARNING
-            } else if !detail.is_empty() {
-                ic::SHIELD_CHECK
-            } else {
-                ic::INFO
-            };
-            ui.painter()
-                .rect_filled(tile, 10., accent.gamma_multiply(0.12));
-            text(
-                ui,
-                tile.center(),
-                e::Align2::CENTER_CENTER,
-                icon,
-                22.,
-                accent,
-            );
-            text(
-                ui,
-                head.min + vec2(73., 39.),
-                e::Align2::LEFT_CENTER,
-                title,
-                16.,
-                ui.visuals().text_color(),
-            );
-            Frame::new()
-                .inner_margin(e::Margin {
-                    left: 22,
-                    right: 22,
-                    top: 0,
-                    bottom: 22,
-                })
-                .show(ui, |ui| {
-                    ui.set_width(width - 44.);
-                    ScrollArea::vertical()
-                        .max_height((ctx.screen_rect().height() - 210.).clamp(78., 340.))
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| {
-                            ui.add(
-                                e::Label::new(R::new(message).size(14.))
-                                    .wrap()
-                                    .selectable(true),
-                            );
-                            if !detail.is_empty() {
-                                ui.add_space(13.);
-                                Frame::new()
-                                    .inner_margin(12)
-                                    .corner_radius(7.)
-                                    .fill(chrome(ui.visuals().dark_mode))
-                                    .show(ui, |ui| {
-                                        ui.set_width(width - 68.);
-                                        ui.add(
-                                            e::Label::new(R::new(detail).color(dim).size(13.))
-                                                .wrap()
-                                                .selectable(true),
-                                        );
-                                    });
-                            }
-                        });
-                });
-            let foot = bar(ui, 64.);
-            ui.painter().rect_filled(
-                foot,
-                e::CornerRadius {
-                    sw: 13,
-                    se: 13,
-                    nw: 0,
-                    ne: 0,
-                },
-                chrome(ui.visuals().dark_mode),
-            );
-            rule(ui, foot.top(), foot.left(), width);
-            let w = if ok.chars().count() > 6 {
-                136.
-            } else if ok.chars().count() > 4 {
-                106.
-            } else {
-                80.
-            };
-            let x = width - w - 22.;
-            if confirm
-                && control(
-                    ui,
-                    xy(foot.min, x - 96., 15., 86., 34.),
-                    cancel,
-                    "Esc",
-                    Style::Outline,
-                    13.,
-                )
-                .clicked()
-            {
-                result = Some(false);
-            }
-            if ui
-                .place(
-                    xy(foot.min, x, 15., w, 34.),
-                    Button::new(R::new(ok).color(Color::WHITE).size(13.5))
-                        .stroke(Stroke::NONE)
-                        .fill(BLUE)
-                        .corner_radius(7.),
-                )
-                .clicked()
-            {
-                result = Some(true);
-            }
-        });
+        .clicked()
+        {
+            result = Some(true);
+        }
+    });
     if m.should_close()
         || ctx.input_mut(|i| i.consume_key(e::Modifiers::COMMAND, e::Key::W))
         || (!confirm && ctx.input_mut(|i| i.consume_key(e::Modifiers::NONE, e::Key::Enter)))
@@ -479,130 +477,131 @@ impl App {
             _ => 520.0_f32,
         }
         .min(ctx.screen_rect().width() - 48.);
-        let m = e::Modal::new(e::Id::new(("dialog", &name)))
-            .frame(
-                Frame::window(&ctx.style())
-                    .inner_margin(0)
-                    .corner_radius(8.),
+        let m = modal(ctx, e::Id::new(("dialog", &name))).show(ctx, |ui| {
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing = vec2(0., 0.);
+            let (head, _) = ui.allocate_exact_size(vec2(width, 49.), e::Sense::hover());
+            depth::gradient(
+                ui,
+                head,
+                e::CornerRadius {
+                    nw: 13,
+                    ne: 13,
+                    sw: 0,
+                    se: 0,
+                },
+                ui.visuals().window_fill,
+                chrome(ui.visuals().dark_mode),
+            );
+            title_text(
+                ui,
+                head.shrink2(vec2(20., 0.)),
+                match name.as_str() {
+                    "新建会话" => "新建 SSH 会话",
+                    "编辑会话" => "编辑 SSH 会话",
+                    _ => &name,
+                },
+                15.,
+                ui.visuals().text_color(),
+            );
+            ui.painter().hline(
+                head.x_range(),
+                head.bottom() - 1.,
+                Stroke::new(1., edge(ui)),
+            );
+            if control(
+                ui,
+                e::Rect::from_center_size(head.right_center() - vec2(25., 0.), vec2(32., 32.)),
+                ic::X,
+                "关闭",
+                Style::Tool,
+                17.,
             )
-            .show(ctx, |ui| {
-                ui.set_width(width);
-                ui.spacing_mut().item_spacing = vec2(0., 0.);
-                let (head, _) = ui.allocate_exact_size(vec2(width, 49.), e::Sense::hover());
-                ui.painter().text(
-                    head.left_center() + vec2(20., 0.),
-                    e::Align2::LEFT_CENTER,
-                    match name.as_str() {
-                        "新建会话" => "新建 SSH 会话",
-                        "编辑会话" => "编辑 SSH 会话",
-                        _ => &name,
-                    },
-                    e::FontId::proportional(15.),
-                    ui.visuals().text_color(),
-                );
-                ui.painter().hline(
-                    head.x_range(),
-                    head.bottom() - 1.,
-                    Stroke::new(1., edge(ui)),
-                );
+            .clicked()
+            {
+                cancel = true
+            }
+            ScrollArea::vertical()
+                .max_height(ctx.screen_rect().height() - 166.)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    Frame::new().inner_margin(20).show(ui, |ui| {
+                        ui.set_width(width - 40.);
+                        ui.spacing_mut().item_spacing = vec2(9., 8.);
+                        ui.spacing_mut().interact_size.y = 23.;
+                        self.body(ui, &name);
+                        if !self.alert.is_empty() {
+                            ui.colored_label(Color::from_rgb(214, 73, 65), &self.alert);
+                        }
+                    });
+                });
+            if !matches!(
+                name.as_str(),
+                "SSH 密钥" | "主机指纹" | "关于 winshaw 与快捷键"
+            ) {
+                let (foot, _) = ui.allocate_exact_size(vec2(width, 60.), e::Sense::hover());
+                footer(ui, foot);
+                ui.painter()
+                    .hline(foot.x_range(), foot.top(), Stroke::new(1., edge(ui)));
                 if control(
                     ui,
-                    e::Rect::from_center_size(head.right_center() - vec2(25., 0.), vec2(32., 32.)),
-                    ic::X,
-                    "关闭",
-                    Style::Tool,
-                    17.,
+                    xy(foot.min, 20., 13., 55., 34.),
+                    "取消",
+                    "",
+                    Style::Outline,
+                    13.5,
                 )
                 .clicked()
                 {
                     cancel = true
                 }
-                ScrollArea::vertical()
-                    .max_height(ctx.screen_rect().height() - 166.)
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        Frame::new().inner_margin(20).show(ui, |ui| {
-                            ui.set_width(width - 40.);
-                            ui.spacing_mut().item_spacing = vec2(9., 8.);
-                            ui.spacing_mut().interact_size.y = 23.;
-                            self.body(ui, &name);
-                            if !self.alert.is_empty() {
-                                ui.colored_label(Color::from_rgb(214, 73, 65), &self.alert);
-                            }
-                        });
-                    });
-                if !matches!(
-                    name.as_str(),
-                    "SSH 密钥" | "主机指纹" | "关于 winshaw 与快捷键"
-                ) {
-                    let (foot, _) = ui.allocate_exact_size(vec2(width, 60.), e::Sense::hover());
-                    ui.painter().rect_filled(
-                        foot,
-                        e::CornerRadius {
-                            sw: 8,
-                            se: 8,
-                            nw: 0,
-                            ne: 0,
-                        },
-                        chrome(ui.visuals().dark_mode),
-                    );
-                    ui.painter()
-                        .hline(foot.x_range(), foot.top(), Stroke::new(1., edge(ui)));
+                if self.saving {
+                    ui.place(xy(foot.min, width - 50., 14., 30., 30.), e::Spinner::new());
+                } else {
+                    if session
+                        && control(
+                            ui,
+                            xy(foot.min, width - 202., 13., 80., 34.),
+                            "保存会话",
+                            "",
+                            Style::Outline,
+                            13.5,
+                        )
+                        .clicked()
+                    {
+                        self.save_connect = false;
+                        self.submit(&name)
+                    }
+                    let label = match name.as_str() {
+                        "导出会话" => "导出…",
+                        "导入会话" | "导入密钥" => "导入",
+                        "确认操作" if self.form["op"] == "remove" => "永久删除",
+                        "确认操作" => "确定",
+                        "传输确认" => "开始传输",
+                        "新建会话" | "编辑会话" => "保存并连接",
+                        _ => "保存",
+                    };
+                    let style = if label == "永久删除" {
+                        Style::Danger
+                    } else {
+                        Style::Primary
+                    };
                     if control(
                         ui,
-                        xy(foot.min, 20., 13., 55., 34.),
-                        "取消",
+                        xy(foot.min, width - 114., 13., 94., 34.),
+                        label,
                         "",
-                        Style::Outline,
+                        style,
                         13.5,
                     )
                     .clicked()
                     {
-                        cancel = true
-                    }
-                    if self.saving {
-                        ui.place(xy(foot.min, width - 50., 14., 30., 30.), e::Spinner::new());
-                    } else {
-                        if session
-                            && control(
-                                ui,
-                                xy(foot.min, width - 202., 13., 80., 34.),
-                                "保存会话",
-                                "",
-                                Style::Outline,
-                                13.5,
-                            )
-                            .clicked()
-                        {
-                            self.save_connect = false;
-                            self.submit(&name)
-                        }
-                        let label = match name.as_str() {
-                            "导出会话" => "导出…",
-                            "导入会话" | "导入密钥" => "导入",
-                            "确认操作" if self.form["op"] == "remove" => "永久删除",
-                            "确认操作" => "确定",
-                            "传输确认" => "开始传输",
-                            "新建会话" | "编辑会话" => "保存并连接",
-                            _ => "保存",
-                        };
-                        let button = Button::new(R::new(label).color(Color::WHITE).size(13.5))
-                            .fill(if label == "永久删除" {
-                                Color::from_rgb(208, 58, 51)
-                            } else {
-                                BLUE
-                            })
-                            .corner_radius(6.);
-                        if ui
-                            .place(xy(foot.min, width - 114., 13., 94., 34.), button)
-                            .clicked()
-                        {
-                            self.save_connect = session;
-                            self.submit(&name)
-                        }
+                        self.save_connect = session;
+                        self.submit(&name)
                     }
                 }
-            });
+            }
+        });
         if cancel
             || m.should_close()
             || ctx.input_mut(|i| i.consume_key(e::Modifiers::COMMAND, e::Key::W))
@@ -1013,8 +1012,7 @@ impl App {
         ui.spacing_mut().item_spacing = vec2(16., 6.);
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 43.), e::Sense::hover());
         let badge = xy(r.min, 0., 4., 35., 35.);
-        ui.painter()
-            .rect_filled(badge, 7., ui.visuals().selection.bg_fill);
+        depth::tile(ui, badge, tint(ui));
         ui.painter().text(
             badge.center(),
             e::Align2::CENTER_CENTER,
