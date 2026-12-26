@@ -1,10 +1,14 @@
-# winshaw 0.5.0 升级和开发指南
+# winshaw 0.5.1 升级和开发指南
+
+## 从 0.5.0 更新
+
+先结束传输并退出旧版。使用原来的 Mac 账户替换应用，保留本机配置目录和钥匙串项目。0.5.1 沿用 0.5.0 的数据格式，不需要重新导入会话或密钥。Docker 更新时请沿用原来的数据卷和密钥配置。
 
 ## 数据与迁移
 
 Mac 的默认配置目录是 `~/Library/Application Support/Winshaw Rust/`。当该目录尚无 `state.json` 且未设置 `WINSHAW_DATA_DIR` 时，程序从 `~/Library/Application Support/winshaw/` 读取旧的会话、分组、书签、命令、设置和主机指纹。旧目录保持原状。两个程序后续的配置各自保存。
 
-从 0.4.7 升级时，先退出两个版本，在原来的 macOS 用户下打开 0.5.0。保留旧配置和钥匙串项目。若系统请求访问 `winshaw Safe Storage` 或新版保险库，请核对发起访问的是你刚启动的 winshaw，再允许访问。取消或锁定时，应用保留原文件，下次启动会重试。
+从 0.4.7 升级时，先退出两个版本，在原来的 macOS 用户下打开 0.5.1。保留旧配置和钥匙串项目。若系统请求访问 `winshaw Safe Storage` 或新版保险库，请核对发起访问的是你刚启动的 winshaw，再允许访问。取消或锁定时，应用保留原文件，下次启动会重试。
 
 - 已使用 0.5 预览版时，请先退出 `winshaw Rust.app`。正式版继续使用同一份 Rust 配置。alpha.1 至 alpha.3 会补齐缺失的凭据，alpha.4 已完成的迁移不会重复。无需删除新版目录、导出私钥或逐项重新选择。设置了 `WINSHAW_DATA_DIR` 的自定义实例不读取默认用户资料。
 - 会话 ID、目标主机、端口、用户名、跳板、认证方式和私钥来源需要匹配。改名或移动分组不影响匹配。保存的 SSH Key 沿用原 ID，同名但不同 ID 会另加后缀。使用密钥库的会话会忽略旧的密码残留。
@@ -16,7 +20,7 @@ Mac 的默认配置目录是 `~/Library/Application Support/Winshaw Rust/`。当
 
 ## 回到旧版
 
-若需要回到 0.4.7，结束传输并退出 0.5.0，再安装 [0.4.7](https://github.com/shacklescn/winshaw/releases/tag/v0.4.7)。Mac 旧版仍读取原来的 winshaw 目录。升级后在 0.5 内新建的会话、修改的凭据和指纹不会自动写回旧版。Docker 更换版本前请先停用现有实例，沿用同一数据卷和密钥来源。
+若需要回到 0.4.7，结束传输并退出 0.5.1，再安装 [0.4.7](https://github.com/shacklescn/winshaw/releases/tag/v0.4.7)。Mac 旧版仍读取原来的 winshaw 目录。升级后在 0.5 内新建的会话、修改的凭据和指纹不会自动写回旧版。Docker 更换版本前请先停用现有实例，沿用同一数据卷和密钥来源。
 
 ## 开发与验证
 
@@ -50,8 +54,8 @@ Mac 安装包、应用、Docker 离线包及 `SHA256SUMS` 统一写入主工作�
 ```sh
 out="$(cargo run -q --locked -p xtask -- release-dir)"
 cargo run --locked -p xtask -- mac
-codesign --verify --strict "$out/0.5.0/mac-arm64/winshaw.app"
-hdiutil verify "$out/winshaw-0.5.0-arm64.dmg"
+codesign --verify --strict "$out/0.5.1/mac-arm64/winshaw.app"
+hdiutil verify "$out/winshaw-0.5.1-arm64.dmg"
 (cd "$out" && shasum -a 256 -c SHA256SUMS)
 ```
 

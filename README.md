@@ -1,14 +1,19 @@
 # winshaw
 
-**winshaw 0.5.0 正式版** 提供 macOS 和浏览器 SSH 终端、SFTP 文件工作区与 AI 助手。`main` 分支的 Rust 工作区是主项目，包含桌面应用、Web 服务和界面。
+**winshaw 0.5.1 正式版** 提供 macOS 和浏览器 SSH 终端、SFTP 文件工作区与 AI 助手。`main` 分支的 Rust 工作区是主项目，包含桌面应用、Web 服务和界面。
 
-[GitHub Releases](https://github.com/shacklescn/winshaw/releases/tag/v0.5.0) · [Apple Silicon 安装包](https://github.com/shacklescn/winshaw/releases/download/v0.5.0/winshaw-0.5.0-arm64.dmg) · [Docker Hub](https://hub.docker.com/r/qinwenxiang/winshaw/tags) · [升级说明](docs/RUST.md) · [验证记录](docs/VALIDATION-0.5.0.md)
+[GitHub Releases](https://github.com/shacklescn/winshaw/releases/tag/v0.5.1) · [Apple Silicon 安装包](https://github.com/shacklescn/winshaw/releases/download/v0.5.1/winshaw-0.5.1-arm64.dmg) · [Docker Hub](https://hub.docker.com/r/qinwenxiang/winshaw/tags) · [升级说明](docs/RUST.md) · [验证记录](docs/VALIDATION-0.5.1.md)
+
+## 0.5.1 更新
+
+侧栏中的中英文会话名和数字统一加粗，地址保留常规字重。长名称可悬停查看全文。首页将最近连接与已保存会话分开显示，浅色和深色模式都加强了选中标签、工具栏、对话框和文件列表的视觉区分。
 
 ## 安装和升级
 
 - **Mac** 下载 DMG 后核对发布页的 `SHA256SUMS`。结束传输、退出旧版，打开镜像，将 `winshaw.app` 拖到同一窗口的 `Applications`（应用程序）快捷方式上。支持 Apple Silicon，采用本地临时签名，尚未通过 Apple 公证。
+- **从 0.5.0 升级** 退出旧版，替换应用，保留本机配置和钥匙串项目即可。
 - **从 0.4.7 升级** 保留旧数据目录和钥匙串项目。在原来的 macOS 用户下打开新版并允许钥匙串访问，自动迁移已保存的密码、SSH Key 和口令。已使用 Rust 预览版的用户可以继续使用原预览版配置。[详细步骤](docs/RUST.md)
-- **Docker** 使用 `docker pull qinwenxiang/winshaw:0.5.0`，同一标签包含 linux/amd64 和 linux/arm64。沿用完整的 `/data` 卷和原密钥来源。预览版用户切换前请核对卷名。[容器部署和离线安装](docs/DOCKER.md)
+- **Docker** 使用 `docker pull qinwenxiang/winshaw:0.5.1`，同一标签包含 linux/amd64 和 linux/arm64。沿用完整的 `/data` 卷和原密钥来源。预览版用户切换前请核对卷名。[容器部署和离线安装](docs/DOCKER.md)
 
 ## 项目结构
 
@@ -30,12 +35,12 @@ cargo run --locked -p winshaw --bin winshaw
 cargo run --locked -p xtask -- mac
 ```
 
-交付文件统一放在主项目的 `releases/` 目录。即使从 Git 关联工作树打包，也会使用主工作树的目录。运行 `cargo run -q --locked -p xtask -- release-dir` 可查看绝对路径。Apple Silicon 安装包位于 `releases/winshaw-0.5.0-arm64.dmg`，应用位于 `releases/0.5.0/mac-arm64/winshaw.app`。
+交付文件统一放在主项目的 `releases/` 目录。即使从 Git 关联工作树打包，也会使用主工作树的目录。运行 `cargo run -q --locked -p xtask -- release-dir` 可查看绝对路径。Apple Silicon 安装包位于 `releases/winshaw-0.5.1-arm64.dmg`，应用位于 `releases/0.5.1/mac-arm64/winshaw.app`。
 
 在本机启动浏览器版，先通过终端环境或 `.env` 提供独立的 `WINSHAW_PASSWORD`，再执行以下命令。
 
 ```sh
-WINSHAW_IMAGE=winshaw-web:0.5.0 docker compose up -d --build
+WINSHAW_IMAGE=winshaw-web:0.5.1 docker compose up -d --build
 ```
 
 访问 [本机工作区](http://127.0.0.1:3000/)。该工作区可操作容器终端和文件，请仅向可信用户提供访问权限。[Docker 构建、更新与数据目录](docs/DOCKER.md)
@@ -47,4 +52,4 @@ WINSHAW_IMAGE=winshaw-web:0.5.0 docker compose up -d --build
 - “文件”支持双栏拖放、递归复制、传输队列、文件编辑和权限修改。默认按修改日期倒序混排文件和目录。删除在后台运行，可从传输队列停止。远端执行 `sz`、`rz` 可触发 ZMODEM。
 - “AI 助手”仅在主动发送时提交问题和明确选取的上下文。可使用兼容接口或本机 Ollama。生成的命令可先放入原会话的编辑区，需要手动发送。
 
-详见[功能与限制](docs/FEATURES.md)、[构建与测试](docs/RUST.md)和[本次验证记录](docs/VALIDATION-0.5.0.md)。
+详见[功能与限制](docs/FEATURES.md)、[构建与测试](docs/RUST.md)和[本次验证记录](docs/VALIDATION-0.5.1.md)。
