@@ -1,4 +1,5 @@
 use super::*;
+use e::emath::GuiRounding;
 use e::Sense;
 use e::{Event, FontId, Key, Pos2, Rect};
 use vt100::{MouseProtocolEncoding, MouseProtocolMode, Parser};
@@ -9,6 +10,7 @@ type Point = (i32, u16);
 
 pub(super) struct TabDrag {
     id: String,
+    origin: Pos2,
     grab_x: f32,
 }
 
@@ -286,7 +288,14 @@ impl App {
         let drag = self.drag.as_ref()?;
         let from = self.tabs.iter().position(|tab| tab.id == drag.id)?;
         let pos = ui.input(|i| i.pointer.interact_pos())?;
-        let source = slots[from].0;
+        let (source, r) = &slots[from];
+        // A quick drag can move and release in a single frame without egui
+        // reporting drag_started. Keep ordinary clicks out of drag handling.
+        let quick_drop = ui.input(|i| i.pointer.primary_released())
+            && pos.distance(drag.origin) > ui.ctx().options(|o| o.input_options.max_click_dist);
+        if !(r.dragged() || r.drag_stopped() || quick_drop) {
+            return None;
+        }
         if (pos.y - source.center().y).abs() > source.height() {
             ui.ctx().set_cursor_icon(e::CursorIcon::NotAllowed);
             return None;
@@ -309,11 +318,12 @@ impl App {
             (clip.right() - source.width()).max(clip.left()),
         );
         let floating = source.translate(vec2(left - source.left(), -1.));
+        // Hit test the original slots. A wide floating tab clamped to the
+        // left edge can never move its center past a narrower first tab.
+        let x = pos.x.clamp(clip.left(), clip.right().max(clip.left()));
         let to = slots
-            .iter()
-            .enumerate()
-            .filter(|(i, (r, _))| *i != from && r.center().x < floating.center().x)
-            .count();
+            .partition_point(|(rect, _)| rect.right() + ui.spacing().item_spacing.x * 0.5 < x)
+            .min(slots.len() - 1);
         let target = slots[to].0;
         let left = if from < to {
             target.right() - source.width()
@@ -449,15 +459,16 @@ impl App {
                                     let (rect, r) = ui
                                         .allocate_exact_size(vec2(w, 37.), Sense::click_and_drag());
                                     if let Some(tab) = tab {
-                                        if r.drag_started_by(e::PointerButton::Primary) {
+                                        if r.is_pointer_button_down_on()
+                                            && ui.input(|i| i.pointer.primary_pressed())
+                                        {
+                                            let origin = ui
+                                                .input(|i| i.pointer.press_origin())
+                                                .unwrap_or(rect.center());
                                             self.drag = Some(TabDrag {
                                                 id: tab.id.clone(),
-                                                grab_x: ui.input(|i| {
-                                                    i.pointer
-                                                        .press_origin()
-                                                        .unwrap_or(rect.center())
-                                                        .x
-                                                }) - rect.left(),
+                                                origin,
+                                                grab_x: origin.x - rect.left(),
                                             });
                                         }
                                         if self.drag.is_none() && r.hovered() {
@@ -575,7 +586,7 @@ impl App {
                                     if tab.is_none() {
                                         continue;
                                     }
-                                    if r.clicked() {
+                                    if r.clicked() && moving.is_none() {
                                         action = Some((
                                             i,
                                             if r.interact_pointer_pos()
@@ -757,11 +768,14 @@ impl App {
     fn draw(&mut self, ui: &mut Ui, index: usize, area: Rect, enabled: bool) {
         let size = self.font as f32;
         let font = FontId::monospace(size);
-        let w = ui.fonts(|f| f.glyph_width(&font, 'M'));
+        // egui rounds each glyph advance to physical pixels in a text run.
+        // The hit grid, selection, caret and PTY must all use that same step.
+        let dpi = ui.ctx().pixels_per_point();
+        let w = ui.fonts(|f| f.glyph_width(&font, 'M')).round_to_pixels(dpi);
         let h = (size * 1.30).ceil();
         let header = self.split.is_some() || self.tabs[index].cancelled;
         let inner = Rect::from_min_max(
-            area.min + vec2(10., if header { 33. } else { 8. }),
+            (area.min + vec2(10., if header { 33. } else { 8. })).round_to_pixels(dpi),
             area.max - vec2(10., 6.),
         );
         let (cols, rows) = (
@@ -1122,7 +1136,6 @@ impl App {
             draw_run(&line, from, prev);
         }
         if cursor {
-            let dpi = ui.ctx().pixels_per_point();
             let width = (1.5 * dpi).round().max(1.) / dpi;
             let col =
                 cx.saturating_sub(s.cell(cy, cx).is_some_and(|c| c.is_wide_continuation()) as u16);
@@ -1221,7 +1234,9 @@ mod tests {
         }
     }
     fn click_cell(app: &mut App, ctx: &Context, column: u16) {
-        let width = ctx.fonts(|f| f.glyph_width(&FontId::monospace(app.font as f32), 'M'));
+        let width = ctx
+            .fonts(|f| f.glyph_width(&FontId::monospace(app.font as f32), 'M'))
+            .round_to_pixels(ctx.pixels_per_point());
         let x = 18. + (column as f32 + 0.5) * width;
         frame(app, ctx, vec![button(x, 66., true)]);
         frame(app, ctx, vec![button(x, 66., false)]);
@@ -1314,6 +1329,74 @@ mod tests {
         assert_eq!(app.tabs[1].selected(), path);
         click_cell(&mut app, &ctx, 10);
         assert_eq!(app.tabs[1].selected(), line);
+    }
+
+    #[test]
+    fn double_click_in_late_ls_column_matches_drawn_glyphs() {
+        for dpi in [1., 1.25, 1.5, 2.] {
+            for size in 10..=28 {
+                let (mut app, ctx) = fixture();
+                app.font = size;
+                let render = |app: &mut App, events| {
+                    let mut raw = e::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600., 280.))),
+                        events,
+                        ..Default::default()
+                    };
+                    raw.viewports
+                        .get_mut(&e::ViewportId::ROOT)
+                        .unwrap()
+                        .native_pixels_per_point = Some(dpi);
+                    ctx.run(raw, |ctx| {
+                        app.tabs_bar(ctx);
+                        e::CentralPanel::default().show(ctx, |ui| app.terminal(ui, true));
+                    })
+                };
+                render(&mut app, vec![]);
+                app.tabs[1]
+                    .output("项目\t\t\tDesktop\t\t\tGolandProjects\t\tModelWhale".as_bytes());
+                let output = render(&mut app, vec![]);
+                // Measure what egui actually draws, independently of the hit-test math.
+                let (left, right, step) = output
+                    .shapes
+                    .iter()
+                    .find_map(|s| {
+                        let e::Shape::Text(text) = &s.shape else {
+                            return None;
+                        };
+                        let start = text.galley.text().find("GolandProjects")?;
+                        let glyphs = &text.galley.rows[0].glyphs;
+                        let x = |i: usize| text.pos.x + glyphs[start + i].pos.x;
+                        Some((x(0), x(14), x(1) - x(0)))
+                    })
+                    .expect("ls column");
+                let click = |app: &mut App| {
+                    let x = left + 0.5 * step;
+                    render(app, vec![button(x, 66., true)]);
+                    render(app, vec![button(x, 66., false)])
+                };
+                click(&mut app);
+                let out = click(&mut app);
+                let bounds = out
+                    .shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        e::Shape::Rect(rect) if rect.fill == SELECTION_BG => Some(rect.rect),
+                        _ => None,
+                    })
+                    .fold(Rect::NOTHING, Rect::union);
+                assert_eq!(
+                    app.tabs[1].selected(),
+                    "GolandProjects",
+                    "{dpi}x {size}px, glyphs {left}..{right}, selection {bounds:?}"
+                );
+                assert!(
+                    (bounds.left() - left).abs() < 0.51 / dpi
+                        && (bounds.right() - right).abs() < 0.51 / dpi,
+                    "{dpi}x {size}px, glyphs {left}..{right}, selection {bounds:?}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -1474,6 +1557,72 @@ mod tests {
             .commands
             .iter()
             .any(|c| matches!(c, e::OutputCommand::CopyText(text) if text == &expected)));
+    }
+
+    #[test]
+    fn can_replace_local_tab_in_first_position_with_wider_ssh_tab() {
+        let (mut app, ctx) = fixture();
+        app.tabs[0].name = "master-预发布环境-ARM64-03".into();
+        app.tabs[0].session = "host".into();
+        app.tabs[2].name = "本地终端 3".into();
+        let drag = |app: &mut App, start, end| {
+            frame(app, &ctx, vec![]);
+            frame(app, &ctx, vec![button(start, 23., true)]);
+            frame(app, &ctx, vec![Event::PointerMoved(e::pos2(end, 23.))]);
+            frame(app, &ctx, vec![button(end, 23., false)]);
+            frame(app, &ctx, vec![]);
+            app.tabs.iter().map(|t| t.id.as_str()).collect::<String>()
+        };
+        assert_eq!(drag(&mut app, 433., 30.), "cab");
+        assert_eq!(drag(&mut app, 195., 80.), "acb");
+        assert_eq!(drag(&mut app, 420., 100.), "bac");
+        assert_eq!(app.active, "b");
+    }
+
+    #[test]
+    fn tab_drop_uses_pointer_even_when_grabbed_on_the_left() {
+        let (mut app, ctx) = fixture();
+        frame(&mut app, &ctx, vec![]);
+        frame(&mut app, &ctx, vec![button(315., 23., true)]);
+        frame(
+            &mut app,
+            &ctx,
+            vec![Event::PointerMoved(e::pos2(205., 23.))],
+        );
+        frame(&mut app, &ctx, vec![button(205., 23., false)]);
+        assert_eq!(app.tabs[1].id, "c");
+    }
+
+    #[test]
+    fn quick_move_and_release_over_first_tab_in_one_frame() {
+        let (mut app, ctx) = fixture();
+        frame(&mut app, &ctx, vec![]);
+        frame(&mut app, &ctx, vec![button(360., 23., true)]);
+        frame(
+            &mut app,
+            &ctx,
+            vec![
+                Event::PointerMoved(e::pos2(74., 23.)),
+                button(74., 23., false),
+            ],
+        );
+        assert_eq!(app.tabs[0].id, "c");
+        assert!(app.drag.is_none());
+    }
+
+    #[test]
+    fn clicking_or_releasing_below_tabs_does_not_reorder() {
+        let (mut app, ctx) = fixture();
+        frame(&mut app, &ctx, vec![]);
+        frame(&mut app, &ctx, vec![button(360., 23., true)]);
+        frame(&mut app, &ctx, vec![button(358., 23., false)]);
+        assert_eq!(app.active, "c");
+        assert!(app.drag.is_none());
+        frame(&mut app, &ctx, vec![button(360., 23., true)]);
+        frame(&mut app, &ctx, vec![Event::PointerMoved(e::pos2(40., 23.))]);
+        frame(&mut app, &ctx, vec![button(40., 95., false)]);
+        assert_eq!(app.tabs[2].id, "c");
+        assert!(app.drag.is_none());
     }
 
     #[test]

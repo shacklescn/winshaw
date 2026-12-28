@@ -432,6 +432,15 @@ async fn smoke() -> Result<()> {
         b.capture("ssh-delete-done").await?;
         assert!(!tmp.path().join("sftp/今日归档").exists());
         assert!(tmp.path().join("sftp/历史记录").exists());
+        if env::var_os("WINSHAW_TEST_IMAGES").is_some() {
+            b.click(630, 74).await?;
+            b.click(445, 119).await?;
+            b.drag(478, 119, 298, 119, false, "drag-local").await?;
+            b.capture("local-first").await?;
+            b.drag(430, 119, 320, 119, false, "drag-ssh").await?;
+            b.capture("ssh-first").await?;
+            b.click(553, 119).await?; // Close the local tab.
+        }
         b.click(410, 120).await?; // Close the mixed-script SSH tab.
         b.capture("after-close").await?;
     }
@@ -501,6 +510,22 @@ async fn smoke() -> Result<()> {
     sleep(Duration::from_millis(400)).await;
     b.capture("typed").await?;
     if env::var_os("WINSHAW_TEST_IMAGES").is_some() {
+        // Reproduce a tab-separated ls row at 14px, after 48 columns.
+        b.click(1240, 74).await?;
+        b.call("Input.insertText", json!({"text":r#"printf '\033[2J\033[H项目\t\t\tDesktop\t\t\tGolandProjects\t\tModelWhale\n'"#})).await?;
+        b.key("Enter", 13).await?;
+        for count in 1..=2 {
+            for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
+                b.call(
+                    "Input.dispatchMouseEvent",
+                    json!({"type":kind,"x":if scale == 1 {638} else {662},"y":156,"button":"left","clickCount":count}),
+                )
+                .await?;
+                sleep(Duration::from_millis(28)).await;
+            }
+        }
+        b.capture("ls-word").await?;
+        b.click(1150, 74).await?;
         b.call("Input.insertText", json!({"text":r#"for i in {1..80}; do printf '\033[1;32mOK\033[m   \033[1;34mnode-%02d\033[m    运行正常    \033[1;36m/var/log\033[m   \033[34;42mtmp\033[m\n' "$i"; done"#})).await?;
         b.key("Enter", 13).await?;
         b.capture("terminal-ansi").await?;
