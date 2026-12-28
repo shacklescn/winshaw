@@ -9,6 +9,8 @@ egui.workspace=true
 eframe.workspace=true
 egui-phosphor={version="=0.10.0",features=["regular"]}
 vt100="=0.16.2"
+unicode-width="0.2"
+percent-encoding="2"
 chrono={version="0.4",default-features=false,features=["std","clock","wasmbind"]}
 serde_json.workspace=true
 base64.workspace=true

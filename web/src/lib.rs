@@ -182,7 +182,7 @@ pub struct App {
     ai_tab: String,
     draft_target: Option<String>,
     find: bool,
-    needle: String,
+    term_search: terminal::Search,
     multiline: bool,
     command: String,
     zoom_time: f64,
@@ -267,7 +267,7 @@ impl App {
             ai_tab: String::new(),
             draft_target: None,
             find: false,
-            needle: String::new(),
+            term_search: Default::default(),
             multiline: false,
             command: String::new(),
             zoom_time: -1.,
@@ -590,7 +590,7 @@ impl App {
             self.open("偏好设置", self.state()["settings"].clone())
         }
         if hit(F) {
-            self.find = !self.find
+            self.action("搜索终端")
         }
         if hit(Plus) || hit(Equals) {
             self.zoom(1)
@@ -601,7 +601,9 @@ impl App {
         if hit(Num0) {
             self.zoom(0)
         }
-        if ctx.input(|i| i.key_pressed(Escape)) {
+        if self.find && ctx.input_mut(|i| i.consume_key(e::Modifiers::NONE, Escape)) {
+            self.find = false;
+        } else if ctx.input(|i| i.key_pressed(Escape)) {
             self.focus = false;
             self.find = false
         }

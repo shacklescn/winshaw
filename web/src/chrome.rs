@@ -412,7 +412,7 @@ impl App {
             "重新连接"=>self.reconnect(),
             "关闭当前标签"=>self.close(&self.active.clone()),
             "搜索会话"=>{self.sidebar=true;self.focus=false;self.search_focus=true}
-            "搜索终端"=>{self.find = !self.find;self.file_view=false}
+            "搜索终端"=>{self.find = !self.find;self.term_search.focus=self.find;self.file_view=false}
             "会话管理器"=>{self.sidebar = !self.sidebar||self.focus;self.focus=false}
             "终端"=>self.file_view=false,
             "文件管理"=>{self.file_view=true;self.focus=false;self.refresh_all()}

@@ -2,6 +2,8 @@ use super::*;
 use e::Sense;
 use e::{Event, FontId, Key, Pos2, Rect};
 use vt100::{MouseProtocolEncoding, MouseProtocolMode, Parser};
+mod text;
+pub(super) use text::Search;
 // Row zero is the first live row. History rows are negative, regardless of the viewport.
 type Point = (i32, u16);
 
@@ -49,7 +51,7 @@ impl Tab {
             id,
             name,
             session,
-            parser: Parser::new(32, 110, 4000),
+            parser: Parser::new(32, 110, 20_000),
             status: "连接中",
             modem: false,
             cancelled: false,
@@ -169,6 +171,35 @@ fn contrast(f: Color, b: Color) -> Color {
         Color::WHITE
     }
 }
+// Only transform standalone local file URLs. Never rewrite a shell command
+// (e.g. curl file:///...), append a newline, or send a Finder drop to SSH.
+fn path_argument(path: &str) -> Option<String> {
+    if !path.starts_with('/') || path.chars().any(char::is_control) {
+        return None;
+    }
+    if path
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || b"/._-+:,@".contains(&c))
+    {
+        Some(path.to_owned())
+    } else {
+        Some(format!("'{}'", path.replace('\'', r"'\''")))
+    }
+}
+
+fn file_url_argument(text: &str) -> Option<String> {
+    let rest = text.strip_prefix("file://")?;
+    let path = rest.strip_prefix("localhost/").map(|v| format!("/{v}"));
+    let raw = path.as_deref().unwrap_or(rest);
+    if raw.contains(['?', '#']) || raw.starts_with("//") {
+        return None;
+    }
+    let decoded = percent_encoding::percent_decode_str(raw)
+        .decode_utf8()
+        .ok()?;
+    path_argument(&decoded)
+}
+
 fn keys(events: &[Event], app: bool, paste: bool) -> String {
     let mut s = String::new();
     for event in events {
@@ -187,6 +218,17 @@ fn keys(events: &[Event], app: bool, paste: bool) -> String {
                 pressed: true,
                 modifiers: m,
                 ..
+            } if m.mac_cmd && !m.shift && !m.alt && !m.ctrl => s.push_str(match key {
+                Key::ArrowLeft => "\x01",
+                Key::ArrowRight => "\x05",
+                Key::Backspace => "\x15",
+                _ => "",
+            }),
+            Event::Key {
+                key,
+                pressed: true,
+                modifiers: m,
+                ..
             } if !m.mac_cmd => {
                 if m.ctrl {
                     let k = key.name().as_bytes();
@@ -197,6 +239,11 @@ fn keys(events: &[Event], app: bool, paste: bool) -> String {
                 }
                 use Key::*;
                 s.push_str(match key {
+                    ArrowLeft if m.alt => "\x1bb",
+                    ArrowRight if m.alt => "\x1bf",
+                    Backspace if m.alt => "\x1b\x7f",
+                    Delete if m.alt => "\x1bd",
+                    PageUp | PageDown if m.shift => "",
                     Enter => "\r",
                     Backspace => "\x7f",
                     Escape => "\x1b",
@@ -287,7 +334,7 @@ impl App {
         Some(MovingTab { from, to, floating })
     }
 
-    pub(super) fn terminal_keys(&self, ctx: &Context, raw: &mut e::RawInput) {
+    pub(super) fn terminal_keys(&mut self, ctx: &Context, raw: &mut e::RawInput) {
         if !self.ready
             || self.file_view
             || !self.dialog.is_empty()
@@ -295,27 +342,72 @@ impl App {
             || !self.prompts.is_empty()
             || ctx.wants_keyboard_input()
             || e::Popup::is_any_open(ctx)
-            || self
-                .current()
-                .is_none_or(|i| self.tabs[i].status != "已连接")
+            || self.current().is_none()
         {
             return;
         }
-        // egui applies Tab focus traversal before the first widget is drawn.
-        // Preserve key ordering by translating in place, before that pass.
-        for event in &mut raw.events {
-            if let Event::Key {
-                key: Key::Tab,
+        // Reserve terminal commands before egui navigates focus on Tab and arrows.
+        raw.events.retain_mut(|event| {
+            let Some(index) = self.current() else {
+                return true;
+            };
+            let tab = &mut self.tabs[index];
+            let connected = tab.status == "已连接";
+            if let Event::Paste(text) = event {
+                if connected && !self.web && !self.broadcast && tab.session.is_empty() {
+                    if let Some(path) = file_url_argument(text) {
+                        *text = path;
+                    }
+                }
+                return true;
+            }
+            let Event::Key {
+                key,
                 pressed: true,
-                modifiers,
+                modifiers: m,
+                physical_key,
                 ..
             } = event
+            else {
+                return true;
+            };
+            let bracket = physical_key.unwrap_or(*key);
+            if (*key == Key::Tab && m.ctrl && !m.mac_cmd && !m.alt)
+                || (m.mac_cmd && m.shift && matches!(bracket, Key::OpenBracket | Key::CloseBracket))
             {
-                if !modifiers.command && !modifiers.alt && !modifiers.ctrl {
-                    *event = Event::Text(if modifiers.shift { "\x1b[Z" } else { "\t" }.into());
-                }
+                let prev = if *key == Key::Tab {
+                    m.shift
+                } else {
+                    bracket == Key::OpenBracket
+                };
+                let count = self.tabs.len();
+                let next = (index + if prev { count - 1 } else { 1 }) % count;
+                self.select(self.tabs[next].id.clone());
+                return false;
             }
-        }
+            let cmd = m.mac_cmd && !m.alt && !m.ctrl && !m.shift;
+            if cmd && *key == Key::A {
+                tab.select_all();
+                return false;
+            }
+            let screen = tab.parser.screen_mut();
+            let page = usize::from(screen.size().0.saturating_sub(1));
+            let offset = match key {
+                Key::ArrowUp if cmd => Some(usize::MAX),
+                Key::ArrowDown if cmd => Some(0),
+                Key::PageUp if m.shift => Some(screen.scrollback() + page),
+                Key::PageDown if m.shift => Some(screen.scrollback().saturating_sub(page)),
+                _ => None,
+            };
+            if let Some(offset) = offset {
+                screen.set_scrollback(offset);
+                return false;
+            }
+            if connected && *key == Key::Tab && !m.command && !m.alt && !m.ctrl {
+                *event = Event::Text(if m.shift { "\x1b[Z" } else { "\t" }.into());
+            }
+            true
+        });
     }
 
     pub(super) fn tabs_bar(&mut self, ctx: &Context) {
@@ -605,34 +697,20 @@ impl App {
     }
     pub(super) fn terminal(&mut self, ui: &mut Ui, enabled: bool) {
         if self.find {
-            ui.horizontal(|ui| {
-                ui.label(ic::MAGNIFYING_GLASS);
-                ui.text_edit_singleline(&mut self.needle);
-                if ui.button("查找上一处").clicked() && !self.needle.is_empty() {
-                    if let Some(i) = self.current() {
-                        let screen = self.tabs[i].parser.screen_mut();
-                        let start = screen.scrollback();
-                        for offset in start + 1..=4001 {
-                            screen.set_scrollback(offset);
-                            if screen.scrollback() < offset {
-                                screen.set_scrollback(0);
-                                break;
-                            }
-                            if screen.contents().contains(&self.needle) {
-                                break;
-                            }
-                        }
-                    }
-                }
-                if ui.button("回到底部").clicked() {
-                    if let Some(i) = self.current() {
-                        self.tabs[i].parser.screen_mut().set_scrollback(0)
-                    }
-                }
-                if btn(ui, ic::X, "关闭") {
-                    self.find = false
-                }
-            });
+            // Keep the PTY dimensions fixed while searching. Shrinking a vt100
+            // screen to make room for a toolbar would truncate the bottom rows.
+            let area = ui.available_rect_before_wrap().shrink(9.);
+            e::Area::new(e::Id::new("terminal-search"))
+                .order(e::Order::Foreground)
+                .pivot(e::Align2::RIGHT_TOP)
+                .fixed_pos(area.right_top())
+                .movable(false)
+                .show(ui.ctx(), |ui| {
+                    Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.set_max_width((area.width() - 18.).clamp(140., 530.));
+                        self.find_bar(ui, enabled);
+                    });
+                });
         }
         if self.multiline {
             ui.horizontal(|ui| {
@@ -795,6 +873,7 @@ impl App {
             return;
         }
         let arrows = self.state()["settings"]["terminalWheelSendsArrows"] == true;
+        let mut auto_copy = self.state()["settings"]["terminalCopyOnSelect"] == true;
         let mut input = String::new();
         let mut zoom = 0;
         let tab = &mut self.tabs[index];
@@ -817,8 +896,13 @@ impl App {
                 || r.drag_started_by(primary) && tab.anchor.is_none())
         {
             if let Some(pos) = ui.input(|i| i.pointer.press_origin()) {
-                tab.anchor = Some(tab.point(cell(pos)));
-                tab.end = None;
+                let point = tab.point(cell(pos));
+                if ui.input(|i| i.modifiers.shift) && tab.anchor.is_some() {
+                    tab.end = Some(point);
+                } else {
+                    tab.anchor = Some(point);
+                    tab.end = None;
+                }
             }
         }
         let mut copy = false;
@@ -831,6 +915,15 @@ impl App {
                 ui.ctx().send_viewport_cmd(e::ViewportCommand::RequestPaste);
                 ui.close()
             }
+            if ui.button("全选").clicked() {
+                tab.select_all();
+                ui.close()
+            }
+            if ui.checkbox(&mut auto_copy, "选中即复制").changed() {
+                self.io
+                    .send(json!({"op":"saveSettings","input":{"terminalCopyOnSelect":auto_copy}}));
+            }
+            ui.separator();
             if ui.button("回到底部").clicked() {
                 tab.parser.screen_mut().set_scrollback(0);
                 ui.close()
@@ -888,8 +981,39 @@ impl App {
                 tab.end = Some(tab.point(cell(pos)));
             }
         }
-        if r.clicked() && (tab.end.is_none() || ui.input(|i| i.pointer.primary_pressed())) {
+        if enabled && (r.triple_clicked() || r.double_clicked()) {
+            if let Some(pos) = r.interact_pointer_pos().filter(|pos| inner.contains(*pos)) {
+                tab.select_at(tab.point(cell(pos)), r.triple_clicked());
+            }
+        } else if r.clicked()
+            && (tab.end.is_none()
+                || (ui.input(|i| i.pointer.primary_pressed() && !i.modifiers.shift)))
+        {
             tab.clear_selection();
+        }
+        if enabled && auto_copy && tab.end.is_some() && (r.drag_stopped_by(primary) || r.clicked())
+        {
+            copy = true;
+        }
+        if enabled
+            && !self.web
+            && !self.broadcast
+            && tab.session.is_empty()
+            && tab.status == "已连接"
+            && r.hovered()
+        {
+            let paths = ui.input(|i| {
+                i.raw
+                    .dropped_files
+                    .iter()
+                    .filter_map(|file| path_argument(file.path.as_ref()?.to_str()?))
+                    .collect::<Vec<_>>()
+            });
+            if !paths.is_empty() {
+                tab.parser.screen_mut().set_scrollback(0);
+                self.io
+                    .send(json!({"op":"input","tab":tab.id,"data":paths.join(" ")}));
+            }
         }
         let s = tab.parser.screen();
         let accepts_keys = enabled && active && !ui.ctx().wants_keyboard_input();
@@ -968,19 +1092,11 @@ impl App {
                     b = SELECTION_BG;
                     f = fg;
                 }
-                let at_cursor = cursor && row == cy && (col == cx || c.is_wide() && col + 1 == cx);
-                if at_cursor && filled {
-                    b = fg;
-                    f = bg;
-                }
                 f = contrast(f, b);
                 let pos = inner.min + vec2(w * col as f32, h * row as f32);
                 let rect = Rect::from_min_size(pos, vec2(if c.is_wide() { 2. * w } else { w }, h));
                 if b != bg {
                     p.rect_filled(rect, 0., b);
-                }
-                if at_cursor && !filled {
-                    p.rect_stroke(rect, 0., Stroke::new(1., fg), e::StrokeKind::Inside);
                 }
                 if c.underline() {
                     p.line_segment(
@@ -1004,6 +1120,18 @@ impl App {
                 }
             }
             draw_run(&line, from, prev);
+        }
+        if cursor {
+            let dpi = ui.ctx().pixels_per_point();
+            let width = (1.5 * dpi).round().max(1.) / dpi;
+            let col =
+                cx.saturating_sub(s.cell(cy, cx).is_some_and(|c| c.is_wide_continuation()) as u16);
+            let pos = inner.min + vec2((col as f32 * w * dpi).round() / dpi, cy as f32 * h);
+            p.rect_filled(
+                Rect::from_min_size(pos, vec2(width, h)),
+                0.,
+                if filled { fg } else { Color::from_gray(155) },
+            );
         }
         if s.scrollback() > 0 && !held {
             let rect =
@@ -1092,6 +1220,235 @@ mod tests {
             modifiers: Default::default(),
         }
     }
+    fn click_cell(app: &mut App, ctx: &Context, column: u16) {
+        let width = ctx.fonts(|f| f.glyph_width(&FontId::monospace(app.font as f32), 'M'));
+        let x = 18. + (column as f32 + 0.5) * width;
+        frame(app, ctx, vec![button(x, 66., true)]);
+        frame(app, ctx, vec![button(x, 66., false)]);
+    }
+    #[test]
+    fn mac_word_line_and_interrupt_keys() {
+        let cmd = e::Modifiers {
+            mac_cmd: true,
+            command: true,
+            ..Default::default()
+        };
+        let key = |key, modifiers| Event::Key {
+            key,
+            pressed: true,
+            repeat: false,
+            physical_key: None,
+            modifiers,
+        };
+        let events = [
+            key(Key::ArrowLeft, cmd),
+            key(Key::ArrowRight, cmd),
+            key(Key::ArrowLeft, e::Modifiers::ALT),
+            key(Key::ArrowRight, e::Modifiers::ALT),
+            key(Key::Backspace, e::Modifiers::ALT),
+            key(Key::Backspace, cmd),
+            key(Key::C, cmd),
+            key(Key::C, e::Modifiers::CTRL),
+        ];
+        assert_eq!(
+            keys(&events, false, false),
+            "\x01\x05\x1bb\x1bf\x1b\x7f\x15\x03"
+        );
+    }
+
+    #[test]
+    fn select_all_and_switch_tab_are_terminal_local() {
+        let (mut app, ctx) = fixture();
+        frame(&mut app, &ctx, vec![]);
+        app.tabs[1].output(&b"line\r\n".repeat(50));
+        let cmd = |key, shift| Event::Key {
+            key,
+            pressed: true,
+            repeat: false,
+            physical_key: None,
+            modifiers: e::Modifiers {
+                mac_cmd: true,
+                command: true,
+                shift,
+                ..Default::default()
+            },
+        };
+        frame(&mut app, &ctx, vec![cmd(Key::A, false)]);
+        assert_eq!(app.tabs[1].selected().lines().count(), 50);
+        frame(&mut app, &ctx, vec![cmd(Key::CloseBracket, true)]);
+        assert_eq!(app.active, "c");
+        frame(&mut app, &ctx, vec![cmd(Key::OpenBracket, true)]);
+        assert_eq!(app.active, "b");
+    }
+
+    #[test]
+    fn copy_on_selection_is_opt_in() {
+        let (mut app, ctx) = fixture();
+        frame(&mut app, &ctx, vec![]);
+        app.tabs[1].output(b"copy-me");
+        for enabled in [false, true] {
+            app.data["state"]["settings"]["terminalCopyOnSelect"] = enabled.into();
+            frame(&mut app, &ctx, vec![button(19., 66., true)]);
+            frame(&mut app, &ctx, vec![Event::PointerMoved(e::pos2(98., 66.))]);
+            let out = frame(&mut app, &ctx, vec![button(98., 66., false)]);
+            assert_eq!(
+                out.platform_output
+                    .commands
+                    .iter()
+                    .any(|cmd| matches!(cmd,e::OutputCommand::CopyText(value) if value=="copy-me")),
+                enabled
+            );
+        }
+    }
+
+    #[test]
+    fn double_click_selects_path_triple_click_selects_logical_line() {
+        let (mut app, ctx) = fixture();
+        frame(&mut app, &ctx, vec![]);
+        let path = format!("/var/log/{}中文-01.log", "project/".repeat(12));
+        let line = format!("ls '{path}' && pwd");
+        app.tabs[1].output(line.as_bytes());
+        click_cell(&mut app, &ctx, 10);
+        assert!(app.tabs[1].selected().is_empty());
+        click_cell(&mut app, &ctx, 10);
+        assert_eq!(app.tabs[1].selected(), path);
+        click_cell(&mut app, &ctx, 10);
+        assert_eq!(app.tabs[1].selected(), line);
+    }
+
+    #[test]
+    fn double_click_on_wide_continuation_in_history() {
+        let (mut app, ctx) = fixture();
+        frame(&mut app, &ctx, vec![]);
+        let tab = &mut app.tabs[1];
+        tab.output("ls 中文目录 file\r\n".as_bytes());
+        tab.output(&b"other\r\n".repeat(35));
+        tab.parser.screen_mut().set_scrollback(usize::MAX);
+        let offset = tab.parser.screen().scrollback();
+        click_cell(&mut app, &ctx, 4);
+        click_cell(&mut app, &ctx, 4);
+        assert_eq!(app.tabs[1].selected(), "中文目录");
+        assert_eq!(app.tabs[1].parser.screen().scrollback(), offset);
+    }
+
+    #[test]
+    fn terminal_draws_a_thin_caret_in_front_of_wide_text() {
+        let (mut app, ctx) = fixture();
+        frame(&mut app, &ctx, vec![]);
+        app.tabs[1].output("中\r".as_bytes());
+        let out = frame(&mut app, &ctx, vec![]);
+        let caret = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                e::Shape::Rect(rect) if rect.rect.top() > 50. && rect.fill == Color::WHITE => {
+                    Some(rect.rect)
+                }
+                _ => None,
+            })
+            .expect("active caret");
+        assert!(caret.width() <= 2. && caret.height() > 10., "{caret:?}");
+    }
+
+    #[test]
+    fn paste_file_url_only_into_local_mac_shell() {
+        struct Capture(std::rc::Rc<std::cell::RefCell<Vec<String>>>);
+        impl Transport for Capture {
+            fn send(&mut self, msg: V) {
+                if msg["op"] == "input" {
+                    self.0.borrow_mut().push(t(&msg["data"]).into());
+                }
+            }
+            fn poll(&mut self) -> Option<V> {
+                None
+            }
+            fn pick(&mut self, _: &str) {}
+            fn save(&mut self, _: V) {}
+        }
+        let (mut app, ctx) = fixture();
+        let messages = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        app.io = Box::new(Capture(messages.clone()));
+        frame(&mut app, &ctx, vec![]);
+        let url = "file:///tmp/%E4%B8%AD%20data/demo.html";
+        frame(&mut app, &ctx, vec![Event::Paste(url.into())]);
+        frame(&mut app, &ctx, vec![Event::Paste(format!("curl {url}"))]);
+        app.tabs[1].session = "ssh".into();
+        frame(&mut app, &ctx, vec![Event::Paste(url.into())]);
+        app.tabs[1].session.clear();
+        app.web = true;
+        frame(&mut app, &ctx, vec![Event::Paste(url.into())]);
+        assert_eq!(
+            &*messages.borrow(),
+            &["'/tmp/中 data/demo.html'", &format!("curl {url}"), url, url]
+        );
+    }
+
+    #[test]
+    fn search_panel_does_not_resize_or_discard_the_prompt() {
+        let (mut app, ctx) = fixture();
+        frame(&mut app, &ctx, vec![]);
+        let tab = &mut app.tabs[1];
+        tab.output(&b"log\r\n".repeat(24));
+        tab.output(b"last prompt");
+        let size = tab.parser.screen().size();
+        app.action("搜索终端");
+        frame(&mut app, &ctx, vec![]);
+        let screen = app.tabs[1].parser.screen();
+        assert_eq!(screen.size(), size);
+        assert!(screen.contents().contains("last prompt"));
+    }
+
+    #[test]
+    fn file_argument_quotes_spaces_and_quotes_but_rejects_network_urls_and_controls() {
+        assert_eq!(
+            file_url_argument("file:///Users/dev/Downloads/log.txt").as_deref(),
+            Some("/Users/dev/Downloads/log.txt")
+        );
+        assert_eq!(
+            file_url_argument("file://localhost/tmp/O%27Brien%20test").as_deref(),
+            Some(r"'/tmp/O'\''Brien test'")
+        );
+        for invalid in [
+            "file://server/path",
+            "file:///a%0Ab",
+            "file:///a%1bb",
+            "file:///tmp/file?query",
+            "ls file:///tmp/demo",
+            "https://example.org/",
+        ] {
+            assert!(file_url_argument(invalid).is_none(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn find_enter_selects_next_match_and_wraps() {
+        let (mut app, ctx) = fixture();
+        app.action("搜索终端");
+        app.term_search.query = "error".into();
+        frame(&mut app, &ctx, vec![]);
+        app.tabs[1].output("结果 ERROR other error\r\n".as_bytes());
+        let enter = Event::Key {
+            key: Key::Enter,
+            pressed: true,
+            repeat: false,
+            physical_key: None,
+            modifiers: Default::default(),
+        };
+        for expected in ["ERROR", "error", "ERROR"] {
+            frame(&mut app, &ctx, vec![enter.clone()]);
+            assert_eq!(app.tabs[1].selected(), expected);
+        }
+    }
+
+    #[test]
+    fn history_keeps_twenty_thousand_rows() {
+        let mut tab = Tab::new("1".into(), "shell".into(), String::new());
+        tab.parser.screen_mut().set_size(3, 10);
+        tab.output(&b"log\r\n".repeat(20_010));
+        tab.parser.screen_mut().set_scrollback(usize::MAX);
+        assert_eq!(tab.parser.screen().scrollback(), 20_000);
+    }
+
     #[test]
     fn held_wheel_extends_selection_and_release_freezes_clipboard() {
         let (mut app, ctx) = fixture();

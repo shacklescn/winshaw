@@ -186,6 +186,10 @@ fn settings(defaults: &mut V, input: &V) {
         ),
         ("showHidden", input["showHidden"].is_boolean()),
         (
+            "terminalCopyOnSelect",
+            input["terminalCopyOnSelect"].is_boolean(),
+        ),
+        (
             "terminalWheelSendsArrows",
             input["terminalWheelSendsArrows"].is_boolean(),
         ),
@@ -238,7 +242,7 @@ fn items(input: &V, snippets: bool) -> Result<V> {
 }
 pub fn load(a: &V) -> Result<V> {
     let mut state = json!({"version":1,"sessions":[],"groups":[],"bookmarks":[],"snippets":[{"id":uuid(),"name":"系统状态","command":"uptime"},{"id":uuid(),"name":"磁盘空间","command":"df -h"}],
-        "settings":{"theme":"light","fontSize":13,"localPath":a["home"],"showHidden":false,"terminalWheelSendsArrows":false}});
+        "settings":{"theme":"light","fontSize":13,"localPath":a["home"],"showHidden":false,"terminalWheelSendsArrows":false,"terminalCopyOnSelect":false}});
     let d = &a["data"];
     if !d.is_null() {
         if d["version"] != 1 || !d["sessions"].is_array() {

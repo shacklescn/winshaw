@@ -88,6 +88,17 @@ async fn local_pty_resize_and_file_edit() -> Result<()> {
         }
     }
     assert!(String::from_utf8_lossy(&bytes).contains("42 155"));
+    std::fs::create_dir(home.join("中文目录"))?;
+    tx.send(json!({"op":"input","tab":"local","data":"/bin/ls -1; echo __DONE\"_LS__\"\r"}))
+        .await?;
+    while !String::from_utf8_lossy(&bytes).contains("__DONE_LS__") {
+        bytes.extend(B64.decode(event(&mut rx, "terminal").await?["data"].as_str().unwrap())?);
+    }
+    assert!(
+        String::from_utf8_lossy(&bytes).contains("中文目录"),
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
     tx.send(json!({"op":"disconnect","tab":"local"})).await?;
     event(&mut rx, "closed").await?;
     let file = home.join("中文 file");

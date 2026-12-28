@@ -430,6 +430,24 @@ impl Client {
         cmd.arg("-i");
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
+        cmd.env("TERM_PROGRAM", "winshaw");
+        cmd.env("BASH_SILENCE_DEPRECATION_WARNING", "1");
+        // Finder launches and slim container images often have no locale.
+        // ls substitutes '?' before bytes reach the terminal in the C locale.
+        let locale = ["LC_ALL", "LC_CTYPE", "LANG"].into_iter().find_map(|key| {
+            cmd.get_env(key)
+                .and_then(|v| v.to_str())
+                .filter(|v| !v.is_empty())
+                .map(|v| (key, v))
+        });
+        if matches!(locale, None | Some((_, "C" | "POSIX"))) {
+            let utf8 = if cfg!(target_os = "macos") {
+                "en_US.UTF-8"
+            } else {
+                "C.UTF-8"
+            };
+            cmd.env(locale.map_or("LANG", |(key, _)| key), utf8);
+        }
         cmd.cwd(&self.0.db.lock().await.home);
         for k in ["WINSHAW_SECRET_KEY", "WINSHAW_PASSWORD"] {
             cmd.env_remove(k);

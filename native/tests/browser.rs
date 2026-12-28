@@ -504,6 +504,26 @@ async fn smoke() -> Result<()> {
         b.call("Input.insertText", json!({"text":r#"for i in {1..80}; do printf '\033[1;32mOK\033[m   \033[1;34mnode-%02d\033[m    运行正常    \033[1;36m/var/log\033[m   \033[34;42mtmp\033[m\n' "$i"; done"#})).await?;
         b.key("Enter", 13).await?;
         b.capture("terminal-ansi").await?;
+        for count in 1..=3 {
+            for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
+                b.call(
+                    "Input.dispatchMouseEvent",
+                    json!({"type":kind,"x":310,"y":155,"button":"left","clickCount":count}),
+                )
+                .await?;
+                sleep(Duration::from_millis(28)).await;
+            }
+            if count == 2 {
+                b.capture("selected-word").await?;
+            }
+        }
+        b.capture("selected-line").await?;
+        b.click(1008, 74).await?;
+        b.call("Input.insertText", json!({"text":"NODE-58"}))
+            .await?;
+        b.key("Enter", 13).await?;
+        b.capture("terminal-find").await?;
+        b.key("Escape", 27).await?;
         b.drag(860, 674, 249, 198, true, "terminal-selection")
             .await?;
         b.click(410, 120).await?;

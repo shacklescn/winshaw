@@ -92,6 +92,13 @@ mod tests {
         let state = dispatch("load", json!({"data":legacy,"home":"/test"})).unwrap();
         assert_eq!(state["groups"], json!(["生产"]));
         assert_eq!(state["settings"]["terminalWheelSendsArrows"], false);
+        assert_eq!(state["settings"]["terminalCopyOnSelect"], false);
+        let updated = dispatch(
+            "saveSettings",
+            json!({"state":state,"input":{"terminalCopyOnSelect":true}}),
+        )
+        .unwrap();
+        assert_eq!(updated["settings"]["terminalCopyOnSelect"], true);
         assert!(state["sessions"][0].get("password").is_none());
         let renamed = dispatch(
             "renameGroup",
