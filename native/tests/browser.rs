@@ -127,6 +127,37 @@ impl Browser {
         sleep(Duration::from_millis(200)).await;
         Ok(())
     }
+    async fn drag(
+        &mut self,
+        x: u32,
+        y: u32,
+        to_x: u32,
+        to_y: u32,
+        scroll: bool,
+        name: &str,
+    ) -> Result<()> {
+        for (kind, x, y) in [
+            ("mouseMoved", x, y),
+            ("mousePressed", x, y),
+            ("mouseMoved", to_x, to_y),
+            ("mouseReleased", to_x, to_y),
+        ] {
+            if kind == "mouseReleased" {
+                if scroll {
+                    self.call("Input.dispatchMouseEvent", json!({"type":"mouseWheel","x":x,"y":y,"deltaX":0,"deltaY":-450,"buttons":1})).await?;
+                    sleep(Duration::from_millis(200)).await;
+                }
+                self.capture(name).await?;
+            }
+            self.call(
+                "Input.dispatchMouseEvent",
+                json!({"type":kind,"x":x,"y":y,"button":"left","clickCount":1}),
+            )
+            .await?;
+            sleep(Duration::from_millis(130)).await;
+        }
+        Ok(())
+    }
     async fn viewport(&mut self, width: u32, height: u32) -> Result<()> {
         self.call(
             "Emulation.setDeviceMetricsOverride",
@@ -442,7 +473,16 @@ async fn smoke() -> Result<()> {
     sleep(Duration::from_millis(420)).await;
     b.capture("shell").await?;
     b.click(473, 212).await?;
-    for ch in "echo ready > terminal-proof".chars() {
+    // Only the shell completing the filename and retaining focus for Enter can pass.
+    if let Some(c) = &container {
+        docker(
+            &["exec", &c.0, "touch", "/data/workspace/terminal-proof"],
+            None,
+        )?;
+    } else {
+        fs::write(tmp.path().join("work/terminal-proof"), "")?;
+    }
+    for ch in "echo ready > terminal-pro".chars() {
         let text = ch.to_string();
         let code = ch.to_ascii_uppercase() as u32;
         b.call(
@@ -456,18 +496,21 @@ async fn smoke() -> Result<()> {
         )
         .await?;
     }
-    b.call(
-        "Input.dispatchKeyEvent",
-        json!({"type":"keyDown","key":"Enter","code":"Enter","windowsVirtualKeyCode":13}),
-    )
-    .await?;
-    b.call(
-        "Input.dispatchKeyEvent",
-        json!({"type":"keyUp","key":"Enter","code":"Enter","windowsVirtualKeyCode":13}),
-    )
-    .await?;
+    b.key("Tab", 9).await?;
+    b.key("Enter", 13).await?;
     sleep(Duration::from_millis(400)).await;
     b.capture("typed").await?;
+    if env::var_os("WINSHAW_TEST_IMAGES").is_some() {
+        b.call("Input.insertText", json!({"text":r#"for i in {1..80}; do printf '\033[1;32mOK\033[m   \033[1;34mnode-%02d\033[m    运行正常    \033[1;36m/var/log\033[m   \033[34;42mtmp\033[m\n' "$i"; done"#})).await?;
+        b.key("Enter", 13).await?;
+        b.capture("terminal-ansi").await?;
+        b.drag(860, 674, 249, 198, true, "terminal-selection")
+            .await?;
+        b.click(410, 120).await?;
+        b.drag(468, 119, 288, 119, false, "tab-drag").await?;
+        b.capture("tab-drop").await?;
+        b.click(375, 119).await?;
+    }
     b.click(688, 72).await?;
     b.capture("files").await?;
     b.click(93, 779).await?;

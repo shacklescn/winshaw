@@ -150,7 +150,7 @@ pub struct App {
     tabs: Vec<Tab>,
     active: String,
     serial: u64,
-    drag: Option<String>,
+    drag: Option<terminal::TabDrag>,
     split: Option<String>,
     broadcast: bool,
     sidebar: bool,
@@ -557,6 +557,12 @@ impl App {
         self.send(json!({"op":"saveSettings","input":{"fontSize":self.font}}));
     }
     fn shortcuts(&mut self, ctx: &Context) {
+        if self.drag.is_some()
+            && ctx.input_mut(|i| i.consume_key(e::Modifiers::NONE, e::Key::Escape))
+        {
+            self.drag = None;
+            return;
+        }
         if !self.dialog.is_empty() || !self.prompts.is_empty() || !self.ready {
             return;
         }
@@ -846,6 +852,10 @@ impl App {
     }
 }
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, ctx: &Context, raw: &mut e::RawInput) {
+        self.terminal_keys(ctx, raw);
+    }
+
     fn clear_color(&self, visuals: &e::Visuals) -> [f32; 4] {
         visuals.panel_fill.to_normalized_gamma_f32()
     }
