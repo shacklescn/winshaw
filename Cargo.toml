@@ -3,7 +3,7 @@ resolver = "3"
 members = ["backend", "native", "web", "xtask"]
 default-members = ["native"]
 [workspace.package]
-version="0.5.4"
+version="0.5.5"
 edition="2021"
 rust-version="1.91"
 license="MIT"

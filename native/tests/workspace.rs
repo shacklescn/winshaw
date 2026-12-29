@@ -288,6 +288,43 @@ async fn assistant_explicit_context_and_cancel() -> Result<()> {
 }
 
 #[tokio::test]
+async fn assistant_streams_followups_and_masks_key_across_events() -> Result<()> {
+    use axum::{routing::post, Json, Router};
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let port = listener.local_addr()?.port();
+    let api = Router::new().route(
+        "/v1/chat/completions",
+        post(|Json(body): Json<V>| async move {
+            assert_eq!(body["stream"], true);
+            assert_eq!(body["messages"][2]["content"], "previous answer");
+            let chunks = ["结果 test-", "only 完成"].map(|s| {
+                format!(
+                    "data: {}\r\n\r\n",
+                    json!({"choices":[{"delta":{"content":s}}]})
+                )
+            });
+            (
+                [("content-type", "text/event-stream; charset=utf-8")],
+                format!("{}data: [DONE]\n\n", chunks.concat()),
+            )
+        }),
+    );
+    let task = tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
+    let dir = tempfile::tempdir()?;
+    let mut db = init(dir.path())?;
+    db.apply("saveAi", json!({"provider":"compatible","baseUrl":format!("http://127.0.0.1:{port}/v1"),"model":"local-model","apiKey":"test-only","stream":true}))?;
+    let (tx, mut rx) = start(Arc::new(Mutex::new(db)));
+    assert_eq!(event(&mut rx, "state").await?["ai"]["stream"], true);
+    tx.send(json!({"op":"askAi","mode":"ask","prompt":"follow up","history":[{"prompt":"q","reply":"previous answer"}],"seq":4})).await?;
+    let progress = event(&mut rx, "aiPartial").await?;
+    assert_eq!(progress["seq"], 4);
+    assert!(!progress.to_string().contains("test-"));
+    assert_eq!(event(&mut rx, "ai").await?["text"], "结果 *** 完成");
+    task.abort();
+    Ok(())
+}
+
+#[tokio::test]
 async fn selective_export_keeps_groups_and_excludes_private_material() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut db = init(dir.path())?;

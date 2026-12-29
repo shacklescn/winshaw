@@ -1,0 +1,170 @@
+use super::message::{blocks, Block};
+use super::*;
+
+#[derive(Default, Clone)]
+struct Records(std::rc::Rc<std::cell::RefCell<Vec<V>>>);
+impl Transport for Records {
+    fn send(&mut self, msg: V) {
+        self.0.borrow_mut().push(msg);
+    }
+    fn poll(&mut self) -> Option<V> {
+        None
+    }
+    fn pick(&mut self, _: &str) {}
+    fn save(&mut self, _: V) {}
+}
+
+#[test]
+fn preview_only_runs_in_its_original_tab_after_confirmation() {
+    let ctx = Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let log = Records::default();
+    let mut app = App::new(&cc, Box::new(log.clone()), false);
+    app.ready = true;
+    for id in ["one", "two"] {
+        let mut tab = Tab::new(id.into(), id.into(), String::new());
+        tab.status = "已连接";
+        app.tabs.push(tab);
+    }
+    app.assistant.chat("one").preview = Some("pwd".into());
+    let draw = |app: &mut App, pressed: Option<bool>| {
+        let events = pressed
+            .into_iter()
+            .map(|pressed| e::Event::PointerButton {
+                pos: e::pos2(540., 29.),
+                button: e::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            })
+            .collect();
+        let raw = e::RawInput {
+            screen_rect: Some(Rect::from_min_size(e::Pos2::ZERO, vec2(640., 280.))),
+            events,
+            ..Default::default()
+        };
+        let mut shown = false;
+        let _ = ctx.run(raw, |ctx| {
+            e::CentralPanel::default().show(ctx, |ui| shown = app.assistant_preview(ui, true));
+        });
+        shown
+    };
+    app.active = "two".into();
+    assert!(!draw(&mut app, None));
+    app.active = "one".into();
+    log.0.borrow_mut().clear();
+    for (broadcast, status) in [(true, "已连接"), (false, "已断开"), (false, "已连接")] {
+        app.broadcast = broadcast;
+        app.tabs[0].status = status;
+        assert!(draw(&mut app, None));
+        draw(&mut app, Some(true));
+        assert!(log.0.borrow().is_empty());
+        draw(&mut app, Some(false));
+    }
+    assert_eq!(
+        *log.0.borrow(),
+        [json!({"op":"input","tab":"one","data":"pwd\r"})]
+    );
+    assert!(!draw(&mut app, None));
+    app.assistant.chat("one").prompt = "draft".into();
+    app.assistant.ask("one").unwrap();
+    app.close("one");
+    assert!(!app.assistant.chats.contains_key("one"));
+    assert!(app.assistant.pending.is_none());
+    assert!(log.0.borrow().iter().any(|m| m["op"] == "cancelAi"));
+}
+
+#[test]
+fn followups_are_local_and_old_attachments_are_not_resent() {
+    let mut ai = Assistant::default();
+    let c = ai.chat("one");
+    c.prompt = "where?".into();
+    c.attach("test-only logs".into());
+    let req = ai.ask("one").unwrap();
+    assert_eq!(req["context"], "test-only logs");
+    ai.chat("two").prompt = "other tab".into();
+    assert!(ai.ask("two").is_none());
+    ai.receive(&json!({"event":"ai","seq":req["seq"],"text":"disk"}));
+    assert_eq!(ai.chat("two").prompt, "other tab");
+    assert!(ai.chat("two").history().is_empty());
+    let c = ai.chat("one");
+    c.prompt = "why?".into();
+    let follow = ai.ask("one").unwrap();
+    assert_eq!(
+        follow["history"],
+        json!([{"prompt":"where?","reply":"disk"}])
+    );
+    assert!(!follow.to_string().contains("test-only logs"));
+}
+
+#[test]
+fn errors_and_cancellation_keep_draft_and_ignore_late_events() {
+    let mut ai = Assistant::default();
+    ai.chat("a").prompt = "q".into();
+    let r = ai.ask("a").unwrap();
+    ai.receive(&json!({"event":"aiPartial","seq":r["seq"],"text":"partial"}));
+    assert_eq!(ai.chat("a").partial, "partial");
+    assert!(ai.stop("a"));
+    ai.receive(&json!({"event":"ai","seq":r["seq"],"text":"late"}));
+    assert!(ai.chat("a").turns.is_empty());
+    let r = ai.ask("a").unwrap();
+    ai.receive(&json!({"event":"error","seq":r["seq"],"message":"oops"}));
+    assert_eq!(ai.chat("a").prompt, "q");
+    assert_eq!(ai.chat("a").error, "oops");
+    assert!(ai.pending.is_none());
+}
+
+#[test]
+fn shell_fences_are_independent_and_incomplete_code_is_never_a_draft() {
+    let reply =
+        "示例\n```bash\nls\n```\n```text\noutput\n```\n```sh\npwd\n```\n```shell\nincomplete";
+    let cmds: Vec<_> = blocks(reply)
+        .into_iter()
+        .filter_map(|b| match b {
+            Block::Code {
+                body, shell: true, ..
+            } => Some(body),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cmds, ["ls", "pwd"]);
+}
+
+#[test]
+fn standalone_questions_stay_out_of_later_followups() {
+    let mut ai = Assistant::default();
+    for (question, standalone) in [("first", false), ("private", true), ("later", false)] {
+        let chat = ai.chat("one");
+        chat.standalone = standalone;
+        chat.prompt = question.into();
+        let r = ai.ask("one").unwrap();
+        if standalone {
+            assert_eq!(r["history"], json!([]));
+        }
+        if question == "later" {
+            assert_eq!(r["history"], json!([{"prompt":"first","reply":"answer"}]));
+        }
+        ai.receive(&json!({"event":"ai","seq":r["seq"],"text":"answer"}));
+    }
+}
+
+#[test]
+fn carriage_return_cannot_hide_a_second_command_in_the_preview() {
+    let reply = "```sh\necho first\recho hidden\n```";
+    assert!(matches!(blocks(reply)[0], Block::Code { shell: false, .. }));
+}
+
+#[test]
+fn bounded_history_and_context_limits() {
+    let mut ai = Assistant::default();
+    for n in 0..14 {
+        ai.chat("a").prompt = format!("question {n}");
+        let r = ai.ask("a").unwrap();
+        ai.receive(&json!({"event":"ai","seq":r["seq"],"text":"answer"}));
+    }
+    assert_eq!(ai.chat("a").turns.len(), 12);
+    assert_eq!(ai.chat("a").history().len(), 4);
+    ai.chat("a").attach("界".repeat(12001));
+    ai.chat("a").prompt = "next".into();
+    assert!(ai.ask("a").is_none());
+    assert!(!ai.chat("a").error.is_empty());
+}

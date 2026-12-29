@@ -11,6 +11,7 @@ use std::{
 use tokio::sync::{mpsc, oneshot, Mutex};
 use tokio_util::sync::CancellationToken;
 use winshaw_core::{list, text};
+mod ai;
 mod files;
 mod store;
 mod terminal;
@@ -263,26 +264,5 @@ impl Client {
             }
         }
         Ok(())
-    }
-    async fn ai(&self, a: &V) -> Result<V> {
-        let (url, key, body) = self.0.db.lock().await.ai_request(a.clone())?;
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(60))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
-        let mut req = http.post(url).json(&body);
-        if !key.is_empty() {
-            req = req.bearer_auth(&key)
-        }
-        let mut r = req.send().await?.error_for_status()?;
-        let mut data = vec![];
-        while let Some(chunk) = r.chunk().await? {
-            ensure!(data.len() + chunk.len() <= 524288, "AI 响应过大");
-            data.extend_from_slice(&chunk)
-        }
-        let reply = core("aiReply", serde_json::from_slice(&data)?)?;
-        Ok(
-            json!({"event":"ai","text":if key.is_empty(){text(&reply).to_owned()}else{text(&reply).replace(&key,"***")}}),
-        )
     }
 }

@@ -201,7 +201,7 @@ impl Store {
         Ok(serde_json::from_str(&self.unseal(&secret)?)?)
     }
     fn public_ai(&self) -> V {
-        json!({"provider":self.ai["provider"],"model":self.ai["model"],"baseUrl":self.ai["baseUrl"],"hasApiKey":self.ai["encryptedApiKey"].is_string()})
+        json!({"provider":self.ai["provider"],"model":self.ai["model"],"baseUrl":self.ai["baseUrl"],"hasApiKey":self.ai["encryptedApiKey"].is_string(),"stream":self.ai["stream"] == true})
     }
     pub fn snapshot(&self) -> V {
         let keys:Vec<_>=list(&self.keys["keys"]).iter().map(|k|json!({"name":k["name"],"id":k["id"],"algorithm":k["algorithm"],"fingerprint":k["fingerprint"],"encrypted":k["encrypted"],"hasSavedPassphrase":k["hasSavedPassphrase"]})).collect();
@@ -398,7 +398,7 @@ fn ai_config(a: &V) -> Result<V> {
     let url = reqwest::Url::parse(text(&a["baseUrl"]))?;
     core(
         "aiConfig",
-        json!({"baseUrl":a["baseUrl"],"provider":a["provider"],"model":a["model"],"host":url.host_str(),"href":url.to_string(),"credentials":!url.username().is_empty()||url.password().is_some(),"protocol":format!("{}:",url.scheme())}),
+        json!({"baseUrl":a["baseUrl"],"provider":a["provider"],"model":a["model"],"stream":a["stream"],"host":url.host_str(),"href":url.to_string(),"credentials":!url.username().is_empty()||url.password().is_some(),"protocol":format!("{}:",url.scheme())}),
     )
 }
 

@@ -80,6 +80,34 @@ struct Browser {
     ws: WebSocketStream<MaybeTlsStream<TcpStream>>,
     seq: u32,
 }
+// The assistant exercise never sends test data outside this loopback fixture.
+async fn seed_assistant(data: &std::path::Path) -> Result<tokio::sync::mpsc::Receiver<V>> {
+    use axum::{routing::post, Json, Router};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let config = json!({
+        "version": 1, "provider": "compatible", "model": "本地测试模型",
+        "baseUrl": format!("http://{address}/v1")
+    });
+    fs::write(data.join("ai.json"), config.to_string())?;
+    let (tx, rx) = tokio::sync::mpsc::channel(4);
+    let answer = move |Json(body): Json<V>| {
+        let tx = tx.clone();
+        async move {
+            let followup = body["messages"].as_array().unwrap().len() > 2;
+            tx.send(body).await.unwrap();
+            let content = if followup {
+                "只统计当前目录，不跨越文件系统。"
+            } else {
+                "先用 **df** 查看各分区的可用空间。\n```sh\ndf -h\n```\n再列出当前路径下最大的 10 个目录。\n```bash\ndu -sh ./*/ | sort -hr | head -10\n```\n这两条命令只读取信息。"
+            };
+            Json(json!({"choices":[{"message":{"content":content}}]}))
+        }
+    };
+    let router = Router::new().route("/v1/chat/completions", post(answer));
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    Ok(rx)
+}
 impl Browser {
     async fn call(&mut self, method: &str, params: V) -> Result<V> {
         self.seq += 1;
@@ -204,7 +232,7 @@ fn docker(args: &[&str], password: Option<&str>) -> Result<String> {
 #[tokio::test]
 #[ignore = "requires Chrome and a built web/dist"]
 async fn session_form() -> Result<()> {
-    tokio::time::timeout(Duration::from_secs(60), smoke()).await?
+    tokio::time::timeout(Duration::from_secs(100), smoke()).await?
 }
 async fn smoke() -> Result<()> {
     let tmp = tempfile::tempdir()?;
@@ -218,6 +246,11 @@ async fn smoke() -> Result<()> {
         ]
     } else {
         vec![]
+    };
+    let assistant = if env::var_os("WINSHAW_TEST_PLATFORM").is_none() {
+        Some(seed_assistant(&data).await?)
+    } else {
+        None
     };
     fs::write(
         data.join("state.json"),
@@ -361,6 +394,85 @@ async fn smoke() -> Result<()> {
     .await?;
     sleep(Duration::from_millis(350)).await;
     b.capture("home").await?;
+    if let Some(mut requests) = assistant {
+        b.click(1110, 200).await?;
+        b.capture("ai-home").await?;
+        b.click(1240, 124).await?;
+        b.capture("ai-config").await?;
+        b.key("Escape", 27).await?;
+        b.click(1176, 26).await?;
+        b.capture("ai-dark").await?;
+        b.click(1176, 26).await?;
+        b.viewport(1060, 700).await?;
+        sleep(Duration::from_millis(440)).await;
+        b.capture("ai-compact").await?;
+        b.viewport(1300, 828).await?;
+        sleep(Duration::from_millis(400)).await;
+        b.click(1240, 26).await?;
+        b.click(523, 232).await?;
+        sleep(Duration::from_millis(450)).await;
+        b.click(1240, 26).await?;
+        b.capture("ai-shell").await?;
+        b.click(1020, 685).await?;
+        b.call(
+            "Input.insertText",
+            json!({"text":"怎么查看磁盘占用最大的目录？"}),
+        )
+        .await?;
+        b.click(1259, 741).await?;
+        sleep(Duration::from_millis(300)).await;
+        b.capture("ai-answer").await?;
+        b.click(1246, 410).await?;
+        b.capture("ai-preview").await?;
+        b.click(898, 160).await?;
+        let request = tokio::time::timeout(Duration::from_secs(2), requests.recv())
+            .await?
+            .context("first prompt")?;
+        assert_eq!(
+            request["messages"][1]["content"],
+            "怎么查看磁盘占用最大的目录？"
+        );
+        b.click(1020, 685).await?;
+        b.call("Input.insertText", json!({"text":"只看当前分区呢？"}))
+            .await?;
+        b.click(1259, 741).await?;
+        b.capture("ai-followup").await?;
+        let second = tokio::time::timeout(Duration::from_secs(2), requests.recv())
+            .await?
+            .context("follow up")?;
+        assert_eq!(second["messages"][2]["role"], "assistant");
+        assert_eq!(second["messages"][3]["content"], "只看当前分区呢？");
+        b.drag(252, 155, 311, 155, false, "ai-selection").await?;
+        b.click(1226, 651).await?;
+        b.capture("ai-quote").await?;
+        assert!(
+            requests.try_recv().is_err(),
+            "attaching a selection sent a request"
+        );
+        b.click(1020, 685).await?;
+        b.call("Input.insertText", json!({"text":"解释选区"}))
+            .await?;
+        b.click(1259, 741).await?;
+        let third = tokio::time::timeout(Duration::from_secs(2), requests.recv())
+            .await?
+            .context("quote")?;
+        let msg = third["messages"][5]["content"]
+            .as_str()
+            .context("missing quote")?;
+        assert!(
+            msg.contains("解释选区") && msg.contains("bash"),
+            "selection missing: {msg}"
+        );
+        b.click(1240, 26).await?;
+        b.click(375, 119).await?;
+    } else {
+        b.click(1240, 26).await?;
+        b.capture("ai-unconfigured").await?;
+        b.click(1010, 742).await?;
+        b.capture("ai-setup").await?;
+        b.key("Escape", 27).await?;
+        b.click(1240, 26).await?;
+    }
     if container.is_none() {
         if env::var_os("WINSHAW_TEST_IMAGES").is_some() {
             // Exercise mixed-script names at the minimum Mac window size.

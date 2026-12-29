@@ -6,6 +6,7 @@ use egui::{
 use egui_phosphor::regular as ic;
 use serde_json::{json, Value as V};
 use std::collections::{HashMap, HashSet, VecDeque};
+mod assistant;
 mod chrome;
 use chrome::*;
 mod depth;
@@ -175,12 +176,7 @@ pub struct App {
     font: u16,
     focus: bool,
     ai: bool,
-    question: V,
-    reply: String,
-    working: bool,
-    ai_seq: u64,
-    ai_tab: String,
-    draft_target: Option<String>,
+    assistant: assistant::Assistant,
     find: bool,
     term_search: terminal::Search,
     multiline: bool,
@@ -260,12 +256,7 @@ impl App {
             font: 14,
             focus: false,
             ai: false,
-            question: json!({"mode":"command"}),
-            reply: String::new(),
-            working: false,
-            ai_seq: 0,
-            ai_tab: String::new(),
-            draft_target: None,
+            assistant: Default::default(),
             find: false,
             term_search: Default::default(),
             multiline: false,
@@ -301,6 +292,7 @@ impl App {
                 self.status.clear()
             }
             "state" => {
+                self.model_changed(&v["ai"]);
                 if !self.ready {
                     self.ready = true;
                     self.saving = false;
@@ -384,23 +376,12 @@ impl App {
                 }
             }
             "prompt" => self.prompts.push_back(v),
+            "ai" | "aiPartial" => self.assistant.receive(&v),
+            "error" if v["op"] == "askAi" => self.assistant.receive(&v),
             "error" => {
-                if v["op"] == "askAi" {
-                    if v["seq"] != self.ai_seq {
-                        return;
-                    }
-                    self.working = false;
-                }
                 self.saving = false;
                 self.focus_login = self.login;
                 self.alert = t(&v["message"]).into();
-            }
-            "ai" => {
-                if v["seq"] != self.ai_seq {
-                    return;
-                }
-                self.working = false;
-                self.reply = t(&v["text"]).into()
             }
             "list" => {
                 let i = usize::from(v["side"] == "remote");
@@ -444,6 +425,7 @@ impl App {
             }
             "picked" => self.picked(v),
             "offline" => {
+                self.assistant = Default::default();
                 self.credential = Default::default();
                 self.prompts.clear();
                 self.ready = false;
@@ -517,6 +499,7 @@ impl App {
     fn close(&mut self, id: &str) {
         if let Some(i) = self.tabs.iter().position(|x| x.id == id) {
             self.send(json!({"op":"disconnect","tab":id}));
+            self.forget_assistant(id);
             self.tabs.remove(i);
             if self.split.as_deref() == Some(id) {
                 self.split = None
@@ -568,6 +551,9 @@ impl App {
         }
         let hit = |k| ctx.input_mut(|i| i.consume_key(e::Modifiers::COMMAND, k));
         use e::Key::*;
+        if hit(I) {
+            self.action("AI 助手")
+        }
         if hit(K) {
             self.action("搜索会话")
         }
@@ -755,104 +741,7 @@ impl App {
         });
     }
 }
-impl App {
-    fn ai_panel(&mut self, ctx: &Context) {
-        e::SidePanel::right("ai")
-            .default_width(326.)
-            .width_range(260.0..=540.)
-            .frame(
-                Frame::new()
-                    .inner_margin(14)
-                    .fill(ctx.style().visuals.panel_fill),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        R::new(format!("{}  AI 助手", ic::SPARKLE))
-                            .size(17.)
-                            .strong(),
-                    );
-                    if btn(ui, ic::GEAR, "服务配置") {
-                        self.open("AI 服务", self.data["ai"].clone())
-                    }
-                    if btn(ui, ic::X, "关闭") {
-                        self.ai = false
-                    }
-                });
-                ui.separator();
-                ui.horizontal(|ui| {
-                    for (mode, title) in [
-                        ("command", "生成命令"),
-                        ("error", "解释错误"),
-                        ("logs", "日志分析"),
-                    ] {
-                        ui.selectable_value(&mut self.question["mode"], json!(mode), title);
-                    }
-                });
-                multi(ui, &mut self.question, "prompt", 4, "输入问题");
-                multi(
-                    ui,
-                    &mut self.question,
-                    "context",
-                    4,
-                    "可选上下文，仅发送这里的文字和问题",
-                );
-                if ui.button("引用终端选区").clicked() {
-                    if let Some(i) = self.current() {
-                        self.question["context"] = self.tabs[i].selected().into()
-                    }
-                }
-                ui.small("发送前请检查并移除敏感内容。回答不会自动执行。");
-                if !self.working && primary(ui, "发送") {
-                    let mut a = self.question.clone();
-                    a["op"] = "askAi".into();
-                    self.ai_seq += 1;
-                    self.ai_tab.clone_from(&self.active);
-                    self.reply.clear();
-                    a["seq"] = self.ai_seq.into();
-                    self.send(a);
-                    self.working = true;
-                }
-                if self.working {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        if ui.button("停止生成").clicked() {
-                            self.ai_seq += 1;
-                            self.working = false;
-                            self.send(json!({"op":"cancelAi"}));
-                        }
-                    });
-                }
-                if let Some(draft) = self
-                    .reply
-                    .split_once("```")
-                    .and_then(|(_, s)| s.split_once('\n'))
-                    .and_then(|(_, s)| s.split_once("```"))
-                    .map(|(cmd, _)| cmd.trim())
-                {
-                    if ui
-                        .add_enabled(
-                            !self.active.is_empty() && self.ai_tab == self.active,
-                            Button::new("在原终端预览命令"),
-                        )
-                        .clicked()
-                    {
-                        self.command = draft
-                            .chars()
-                            .filter(|c| !c.is_control() || *c == '\n' || *c == '\t')
-                            .collect();
-                        self.broadcast = false;
-                        self.file_view = false;
-                        self.draft_target = Some(self.active.clone());
-                        self.multiline = true;
-                    }
-                }
-                ScrollArea::vertical().show(ui, |ui| {
-                    ui.add(e::Label::new(&self.reply).selectable(true));
-                });
-            });
-    }
-}
+impl App {}
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &Context, raw: &mut e::RawInput) {
         self.terminal_keys(ctx, raw);

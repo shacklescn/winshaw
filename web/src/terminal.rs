@@ -723,30 +723,20 @@ impl App {
                     });
                 });
         }
-        if self.multiline {
+        if !self.assistant_preview(ui, enabled) && self.multiline {
             ui.horizontal(|ui| {
                 ui.add(
                     TextEdit::multiline(&mut self.command)
                         .desired_rows(3)
                         .desired_width(ui.available_width() - 110.),
                 );
-                let sendable = self
-                    .draft_target
-                    .as_ref()
-                    .is_none_or(|id| id == &self.active && !self.broadcast);
-                if ui
-                    .add_enabled(sendable, Button::new("发送"))
-                    .on_disabled_hover_text("请切回原终端并关闭广播")
-                    .clicked()
-                {
+                if ui.button("发送").clicked() {
                     self.input(&format!("{}\r", self.command.replace('\n', "\r")));
-                    self.draft_target = None;
                     self.command.clear()
                 }
                 if btn(ui, ic::X, "清空草稿") {
                     self.command.clear();
                     self.multiline = false;
-                    self.draft_target = None;
                 }
             });
         }
@@ -920,6 +910,7 @@ impl App {
             }
         }
         let mut copy = false;
+        let mut analyze = false;
         r.context_menu(|ui| {
             if ui.button("复制选区").clicked() {
                 copy = true;
@@ -932,6 +923,17 @@ impl App {
             if ui.button("全选").clicked() {
                 tab.select_all();
                 ui.close()
+            }
+            if ui
+                .add_enabled(
+                    tab.anchor.is_some() && tab.end.is_some() && !self.assistant.busy(&id),
+                    Button::new(format!("{}  用 AI 分析选区", ic::SPARKLE)),
+                )
+                .on_disabled_hover_text("请先选中终端文字，或等待当前回答完成")
+                .clicked()
+            {
+                analyze = true;
+                ui.close();
             }
             if ui.checkbox(&mut auto_copy, "选中即复制").changed() {
                 self.io
@@ -1177,6 +1179,13 @@ impl App {
             if enabled && back.clicked() {
                 tab.parser.screen_mut().set_scrollback(0)
             }
+        }
+        if analyze {
+            let selected = tab.selected();
+            self.assistant.selected(&id, selected);
+            self.select(id);
+            self.focus = false;
+            self.ai = true;
         }
         if !input.is_empty() {
             self.input(&input)

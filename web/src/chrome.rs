@@ -274,7 +274,7 @@ const MENU: [(&str, &[(&str, &str)]); 7] = [
         &[
             ("终端设置…", "⌘,"),
             ("SSH Key 管理", ""),
-            ("AI 助手", ""),
+            ("AI 助手", "⌘I"),
             ("双终端分屏", ""),
             ("广播输入", ""),
             ("命令片段", ""),
@@ -421,7 +421,7 @@ impl App {
             "增大终端字号"=>self.zoom(1),"减小终端字号"=>self.zoom(-1),
             "最大化 / 还原"=>{self.focus = !self.focus;self.file_view=false}
             "SSH Key 管理"=>self.open("SSH 密钥",json!({})),
-            "AI 助手"=>{self.ai = !self.ai||self.focus;self.focus=false}
+            "AI 助手"=>self.toggle_assistant(),
             "双终端分屏"=>if self.split.is_some(){self.split=None}else if let Some(other)=self.tabs.iter().find(|x|x.id!=self.active){self.split=Some(other.id.clone())},
             "结束分屏"=>self.split=None,
             "广播输入"=>self.broadcast = !self.broadcast,
@@ -583,8 +583,8 @@ impl App {
                     ui,
                     xy(o, w - 103., 9., 89., 34.),
                     &format!("{}  AI 助手", ic::SPARKLE),
-                    "",
-                    if self.ai && !self.focus { On } else { Outline },
+                    "打开或关闭 AI 助手  ⌘I",
+                    if self.ai && !self.focus { Primary } else { On },
                     13.5,
                 )
                 .clicked()
@@ -1221,7 +1221,11 @@ impl App {
                     for (x, icon, op) in [
                         (0., ic::PLUS, "新建会话"),
                         (107., ic::FOLDER_OPEN, "导入会话"),
+                        (214., ic::TERMINAL, "本地终端"),
                     ] {
+                        if x + 99. > r.width() {
+                            continue;
+                        }
                         if control(
                             ui,
                             xy(o, x, 74., 99., 34.),
@@ -1236,7 +1240,66 @@ impl App {
                         )
                         .clicked()
                         {
-                            self.action(op)
+                            self.action(if op == "本地终端" {
+                                "新建本地终端"
+                            } else {
+                                op
+                            })
+                        }
+                    }
+                    if !self.ai && r.width() >= 665. {
+                        let launcher = xy(o, r.width() - 310., 21., 310., 85.);
+                        let hit = ui
+                            .interact(launcher, ui.id().with("ask-ai"), Sense::click())
+                            .on_hover_cursor(e::CursorIcon::PointingHand);
+                        let face = ui.visuals().window_fill;
+                        let accent = tint(ui);
+                        let violet = Color::from_rgb(124, 111, 236);
+                        ui.painter()
+                            .add(depth::shadow(dark, 3, 12, 18).as_shape(launcher, 14));
+                        depth::gradient(
+                            ui,
+                            launcher,
+                            14,
+                            face.lerp_to_gamma(accent, 0.07),
+                            face.lerp_to_gamma(violet, 0.13),
+                        );
+                        depth::rim(
+                            ui,
+                            launcher,
+                            14,
+                            if hit.hovered() {
+                                accent
+                            } else {
+                                face.lerp_to_gamma(violet, 0.29)
+                            },
+                        );
+                        assistant::view::emblem(ui, launcher.left_center() + vec2(48., 2.), 0.72);
+                        title_text(
+                            ui,
+                            xy(launcher.min, 96., 17., 178., 26.),
+                            "AI 助手",
+                            15.,
+                            ink,
+                        );
+                        single_line(
+                            ui,
+                            xy(launcher.min, 96., 43., 188., 23.),
+                            "生成命令、排查报错、分析日志",
+                            12.,
+                            dim,
+                            false,
+                        );
+                        text(
+                            ui,
+                            launcher.right_center() - vec2(19., 0.),
+                            Align2::CENTER_CENTER,
+                            ic::ARROW_UP_RIGHT,
+                            17.,
+                            accent,
+                        );
+                        if hit.clicked() {
+                            self.action("AI 助手");
                         }
                     }
 
@@ -1616,7 +1679,6 @@ impl App {
                     .clicked()
                     {
                         self.command = t(&item["command"]).into();
-                        self.draft_target = None;
                         self.multiline = true
                     }
                     x += w;

@@ -630,6 +630,8 @@ impl App {
                             ("查找会话", "⌘ K"),
                             ("切换终端或文件区", "⌘ 1 / ⌘ 2"),
                             ("搜索终端", "⌘ F"),
+                            ("AI 助手", "⌘ I"),
+                            ("发送 AI 问题", "⌘ Enter"),
                             ("调整终端字号", "⌘ + / ⌘ −  或  ⌃ 滚轮"),
                             ("终端设置", "⌘ ,"),
                         ] {
@@ -931,19 +933,7 @@ impl App {
                 field(ui, &mut self.form, "localPath", "本地目录", false);
                 ui.small("⌘T 新终端     ⌘W 关闭标签     ⌘+ / ⌘− 调整字号     ⌘0 恢复");
             }
-            "AI 服务" => {
-                choices(
-                    ui,
-                    &mut self.form,
-                    "provider",
-                    &[("ollama", "Ollama"), ("compatible", "OpenAI 兼容接口")],
-                );
-                field(ui, &mut self.form, "baseUrl", "接口地址", false);
-                ui.small("包含 /v1 的服务地址，仅支持 HTTPS 或本机 HTTP");
-                field(ui, &mut self.form, "model", "模型", false);
-                field(ui, &mut self.form, "apiKey", "API 密钥", true);
-                toggle(ui, &mut self.form, "clear", "移除已保存的密钥");
-            }
+            "AI 服务" => assistant::view::settings(ui, &mut self.form),
             "快捷命令" => {
                 let mut send = None;
                 let mut del = None;
