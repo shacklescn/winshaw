@@ -67,22 +67,17 @@ impl App {
     }
 
     pub(crate) fn ai_settings(&mut self, ui: &mut Ui) {
-        let saved = t(&self.data["ai"]["baseUrl"]);
-        if fields(ui, &mut self.form, saved) {
-            self.reset_ai_test();
-            self.alert.clear();
-        }
-        self.assistant.test.show(ui);
+        self.profile_settings(ui);
     }
 }
 
 impl ConnectionTest {
-    fn show(&self, ui: &mut Ui) {
+    pub(super) fn show(&self, ui: &mut Ui) {
         let dark = ui.visuals().dark_mode;
         let (title, detail, color, icon) = match self {
             Self::Idle => (
                 "测试连接",
-                "仅发送简短请求，可能计费。更换服务或模型会清空对话。",
+                "仅发送简短请求，可能计费。切换模型时不会转发其他对话。",
                 tint(ui),
                 ic::SHIELD_CHECK,
             ),
@@ -171,7 +166,7 @@ pub(super) fn new_origin(saved: &str, target: &str) -> Option<String> {
     Some(origin.ascii_serialization())
 }
 
-fn fields(ui: &mut Ui, v: &mut V, saved: &str) -> bool {
+pub(super) fn fields(ui: &mut Ui, v: &mut V, saved: &str) -> bool {
     let mut changed = false;
     let w = ui.available_width();
     let ink = ui.visuals().text_color();
@@ -242,18 +237,52 @@ fn fields(ui: &mut Ui, v: &mut V, saved: &str) -> bool {
             "API 密钥",
             if v["hasApiKey"] == true {
                 "已保存，留空沿用原密钥"
+            } else if !selected {
+                "填写此服务的 API 密钥，无需认证时可留空"
             } else {
                 "本地服务无需认证时可留空"
             },
         ),
     ] {
         ui.add_space(9.);
+        if key == "model" {
+            let labels = bar(ui, 25.);
+            let inputs = bar(ui, 37.);
+            let middle = (w * 0.4).round();
+            for (k, title, hint, x, width) in [
+                ("profileName", "显示名称", "可选，便于切换", 0., middle - 6.),
+                ("model", "模型 ID", hint, middle + 6., w - middle - 6.),
+            ] {
+                title_text(ui, xy(labels.min, x, 0., width, 25.), title, 13., ink);
+                let mut val = t(&v[k]).to_owned();
+                if ui
+                    .put(
+                        xy(inputs.min, x, 0., width, 37.),
+                        TextEdit::singleline(&mut val)
+                            .id_salt(("ai-setting", k))
+                            .margin(vec2(10., 6.))
+                            .min_size(vec2(0., 36.))
+                            .vertical_align(Align::Center)
+                            .desired_width(f32::INFINITY)
+                            .hint_text(hint),
+                    )
+                    .changed()
+                {
+                    v[k] = val.into();
+                    changed = true;
+                }
+            }
+            continue;
+        }
         let label = bar(ui, 25.);
         title_text(ui, label, title, 13., ink);
         if key == "baseUrl" {
             let root = !selected
                 && url::Url::parse(t(&v[key]).trim()).is_ok_and(|u| {
-                    u.path() == "/" && u.query().is_none() && u.fragment().is_none()
+                    u.host_str() != Some("api.deepseek.com")
+                        && u.path() == "/"
+                        && u.query().is_none()
+                        && u.fragment().is_none()
                 });
             if root
                 && control(
@@ -274,7 +303,7 @@ fn fields(ui: &mut Ui, v: &mut V, saved: &str) -> bool {
                     ui,
                     label.right_center(),
                     Align2::RIGHT_CENTER,
-                    "HTTPS 或本机 HTTP，包含 /v1",
+                    "填写基础地址，自动追加 /chat/completions",
                     11.5,
                     dim,
                 );

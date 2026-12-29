@@ -404,20 +404,20 @@ async fn smoke() -> Result<()> {
         b.click(1110, 200).await?;
         b.capture("ai-home").await?;
         b.click(1240, 124).await?;
-        b.click(520, 469).await?;
+        b.click(660, 469).await?;
         b.call("Input.insertText", json!({"text":"browser-fixture"}))
             .await?;
-        b.click(842, 638).await?;
+        b.click(966, 638).await?;
         b.click(1240, 124).await?;
         b.capture("ai-config").await?;
         let config_file = data.join("ai.json");
         let original = fs::read(&config_file)?;
         let initial: V = serde_json::from_slice(&original)?;
         assert!(initial["encryptedApiKey"].is_string());
-        b.click(726, 638).await?;
+        b.click(850, 638).await?;
         b.capture("ai-test-error").await?;
-        b.click(844, 294).await?;
-        b.click(726, 638).await?;
+        b.click(967, 294).await?;
+        b.click(850, 638).await?;
         let probe = tokio::time::timeout(Duration::from_secs(2), requests.recv())
             .await?
             .context("AI connection test")?;
@@ -427,12 +427,45 @@ async fn smoke() -> Result<()> {
         );
         b.capture("ai-test-success").await?;
         assert_eq!(fs::read(&config_file)?, original);
-        b.click(842, 638).await?;
+        b.click(966, 638).await?;
         let saved: V = serde_json::from_slice(&fs::read(&config_file)?)?;
         assert!(saved["baseUrl"].as_str().unwrap().ends_with("/v1"));
         assert_eq!(saved["encryptedApiKey"], initial["encryptedApiKey"]);
+        // Save two additional presets. No test or chat traffic goes to either service.
+        for (x, name) in [(335, "DeepSeek"), (451, "OpenAI")] {
+            b.click(1240, 124).await?;
+            b.click(x, 516).await?;
+            b.click(966, 638).await?;
+            let added: V = serde_json::from_slice(&fs::read(&config_file)?)?;
+            assert_eq!(added["profileName"], name);
+            assert!(added["encryptedApiKey"].is_null());
+        }
+        b.click(1240, 124).await?;
+        b.capture("ai-profiles").await?;
+        b.key("Escape", 27).await?;
+        b.click(1030, 740).await?;
+        b.capture("ai-picker").await?;
+        b.click(1045, 630).await?;
+        let switched: V = serde_json::from_slice(&fs::read(&config_file)?)?;
+        assert_eq!(switched["profileId"], saved["profileId"]);
+        assert_eq!(switched["encryptedApiKey"], saved["encryptedApiKey"]);
+        assert!(requests.try_recv().is_err());
         b.click(1176, 26).await?;
         b.capture("ai-dark").await?;
+        b.click(1240, 124).await?;
+        b.click(350, 332).await?;
+        b.capture("ai-profiles-dark").await?;
+        b.click(497, 240).await?;
+        b.capture("ai-delete-confirm").await?;
+        assert_eq!(
+            serde_json::from_slice::<V>(&fs::read(&config_file)?)?,
+            switched
+        );
+        b.click(461, 540).await?;
+        let after: V = serde_json::from_slice(&fs::read(&config_file)?)?;
+        assert_eq!(after["profileId"], saved["profileId"]);
+        assert_eq!(after["otherProfiles"].as_array().unwrap().len(), 1);
+        assert_eq!(after["otherProfiles"][0]["profileName"], "DeepSeek");
         b.click(1176, 26).await?;
         b.viewport(1060, 700).await?;
         sleep(Duration::from_millis(440)).await;

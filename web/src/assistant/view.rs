@@ -2,6 +2,7 @@ use super::*;
 pub(super) struct Panel<'a> {
     pub name: &'a str,
     pub model: &'a str,
+    pub config: &'a V,
     pub busy: bool,
     pub blocked: bool,
     pub available: bool,
@@ -405,8 +406,9 @@ impl Panel<'_> {
         let dim = muted(ui);
         let o = r.min;
         let w = r.width();
-        let prompt_id = e::Id::new(("assistant-prompt", self.id));
-        let ctx_id = e::Id::new(("assistant-context", self.id));
+        let profile = t(&self.config["profileId"]);
+        let prompt_id = e::Id::new(("assistant-prompt", self.id, profile));
+        let ctx_id = e::Id::new(("assistant-context", self.id, profile));
         let focused = ui.memory(|m| m.has_focus(prompt_id) || m.has_focus(ctx_id));
         let submit =
             focused && ui.input_mut(|i| i.consume_key(e::Modifiers::COMMAND, e::Key::Enter));
@@ -542,7 +544,7 @@ impl Panel<'_> {
         }
         let model = xy(o, 10., r.height() - 39., w - 64., 31.);
         let configured = !self.model.is_empty();
-        let config = control(ui, model, "", "配置 AI 服务", Style::Tool, 12.);
+        let config = control(ui, model, "", "切换或管理模型", Style::Tool, 12.);
         let color = if configured { dim } else { accent };
         text(
             ui,
@@ -554,9 +556,11 @@ impl Panel<'_> {
         );
         single_line(
             ui,
-            model.with_min_x(model.left() + 27.),
+            model
+                .with_min_x(model.left() + 27.)
+                .with_max_x(model.right() - 22.),
             if configured {
-                self.model
+                profiles::name(self.config)
             } else {
                 "配置模型  ›"
             },
@@ -564,7 +568,17 @@ impl Panel<'_> {
             color,
             false,
         );
-        if config.clicked() {
+        if configured {
+            text(
+                ui,
+                model.right_center() - vec2(11., 0.),
+                Align2::CENTER_CENTER,
+                ic::CARET_DOWN,
+                13.,
+                dim,
+            );
+            profiles::picker(&config, self.config, action);
+        } else if config.clicked() {
             *action = Action::Settings;
         }
         let can_send = !self.blocked && !chat.prompt.trim().is_empty();

@@ -2,6 +2,7 @@
 use super::*;
 use e::{Align2, FontId, Rect, Sense};
 mod message;
+mod profiles;
 mod settings;
 #[cfg(test)]
 mod tests;
@@ -140,6 +141,8 @@ impl Chat {
 #[derive(Default)]
 pub(super) struct Assistant {
     chats: HashMap<String, Chat>,
+    archived: HashMap<String, HashMap<String, Chat>>,
+    editor: profiles::Editor,
     pending: Option<String>,
     seq: u64,
     test: settings::ConnectionTest,
@@ -256,9 +259,44 @@ impl App {
             self.send(json!({"op":"cancelAi"}));
         }
         self.assistant.chats.remove(id);
+        for chats in self.assistant.archived.values_mut() {
+            chats.remove(id);
+        }
     }
 
     pub(super) fn model_changed(&mut self, next: &V) {
+        let old = &self.data["ai"];
+        let previous = t(&old["profileId"]);
+        let target = t(&next["profileId"]);
+        let profiles = list(&next["profiles"]);
+        let unchanged = |p: &V| {
+            profiles.iter().any(|n| {
+                ["profileId", "model", "baseUrl", "provider"]
+                    .iter()
+                    .all(|k| p[k] == n[k])
+            })
+        };
+        self.assistant.archived.retain(|id, _| {
+            list(&old["profiles"])
+                .iter()
+                .any(|p| p["profileId"] == *id && unchanged(p))
+        });
+        if self.ready && previous != target && !t(&old["model"]).is_empty() {
+            if self.assistant.pending.take().is_some() {
+                self.io.send(json!({"op":"cancelAi"}));
+            }
+            let mut chats = std::mem::take(&mut self.assistant.chats);
+            if unchanged(old) {
+                for c in chats.values_mut() {
+                    c.preview = None;
+                    c.partial.clear();
+                    c.focus = false;
+                }
+                self.assistant.archived.insert(previous.into(), chats);
+            }
+            self.assistant.chats = self.assistant.archived.remove(target).unwrap_or_default();
+            return;
+        }
         if self.ready
             && ["provider", "baseUrl", "model"]
                 .iter()
@@ -286,6 +324,7 @@ enum Action {
     Stop,
     Reset,
     Settings,
+    Switch(String),
     Close,
     Attach,
     Copy(String),
@@ -308,6 +347,7 @@ impl App {
         let panel = view::Panel {
             name,
             model,
+            config: &self.data["ai"],
             busy,
             blocked,
             available,
@@ -323,9 +363,12 @@ impl App {
             .show(ctx, |ui| panel.show(ui, chat, &mut action));
         let mut notify = None;
         match action {
-            Action::Ask if model.trim().is_empty() => self.open("AI 服务", self.data["ai"].clone()),
+            Action::Ask if model.trim().is_empty() => self.open_ai_settings(),
             Action::Ask => {
-                if let Some(msg) = self.assistant.ask(&id) {
+                if let Some(mut msg) = self.assistant.ask(&id) {
+                    let ai = &self.data["ai"];
+                    msg["profileId"] = ai["profileId"].clone();
+                    msg["expected"] = json!({"provider":ai["provider"],"baseUrl":ai["baseUrl"],"model":ai["model"]});
                     self.send(msg);
                 }
             }
@@ -341,7 +384,8 @@ impl App {
                     ..Default::default()
                 }
             }
-            Action::Settings => self.open("AI 服务", self.data["ai"].clone()),
+            Action::Settings => self.open_ai_settings(),
+            Action::Switch(profile) => self.send(json!({"op":"selectAi","profileId":profile})),
             Action::Close => self.toggle_assistant(),
             Action::Copy(text) => {
                 ctx.copy_text(text);

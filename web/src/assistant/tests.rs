@@ -212,3 +212,52 @@ fn bounded_history_and_context_limits() {
     assert!(ai.ask("a").is_none());
     assert!(!ai.chat("a").error.is_empty());
 }
+
+#[test]
+fn switching_profiles_restores_isolated_drafts_and_drops_deleted_chats() {
+    let ctx = Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let log = Records::default();
+    let mut app = App::new(&cc, Box::new(log.clone()), false);
+    app.ready = true;
+    let make = |id: &str| json!({"profileId":id,"model":"same","provider":"compatible","baseUrl":"https://test.example/v1"});
+    let switch = |app: &mut App, id: &str, both: bool| {
+        let mut next = make(id);
+        next["profiles"] = if both {
+            json!([make("a"), make("b")])
+        } else {
+            json!([make(id)])
+        };
+        app.model_changed(&next);
+        app.data = json!({"ai":next});
+    };
+    switch(&mut app, "a", true);
+    let chat = app.assistant.chat("tab");
+    chat.prompt = "question".into();
+    let req = app.assistant.ask("tab").unwrap();
+    app.assistant
+        .receive(&json!({"event":"ai","seq":req["seq"],"text":"reply A"}));
+    app.assistant.chat("tab").prompt = "draft A".into();
+    app.assistant.chat("tab").context = "attachment A".into();
+    app.assistant.chat("tab").preview = Some("ls".into());
+    app.assistant.ask("tab").unwrap();
+    switch(&mut app, "b", true);
+    assert!(log.0.borrow().iter().any(|m| m["op"] == "cancelAi"));
+    let other = app.assistant.chat("tab");
+    assert!(other.context.is_empty() && other.prompt.is_empty() && other.history().is_empty());
+    other.prompt = "draft B".into();
+    switch(&mut app, "a", true);
+    let first = app.assistant.chat("tab");
+    assert_eq!(first.prompt, "draft A");
+    assert_eq!(first.history()[0]["reply"], "reply A");
+    assert_eq!(first.context, "attachment A");
+    assert!(first.preview.is_none());
+    app.forget_assistant("tab");
+    switch(&mut app, "b", true);
+    assert!(app.assistant.chat("tab").prompt.is_empty());
+    app.assistant.chat("tab").prompt = "draft to drop".into();
+    switch(&mut app, "a", false);
+    assert!(app.assistant.archived.is_empty());
+    switch(&mut app, "b", true);
+    assert!(app.assistant.chat("tab").prompt.is_empty());
+}

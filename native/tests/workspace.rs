@@ -714,3 +714,77 @@ async fn assistant_probe_stream_and_cancellation_do_not_interfere_with_chat() ->
     task.abort();
     Ok(())
 }
+
+#[test]
+fn assistant_profiles_keep_keys_separate_across_restarts_and_deletion() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("ai.json");
+    let mut db = init(dir.path())?;
+    let profile = |name: &str| json!({"profileName":name,"model":"same-model","baseUrl":"https://gateway.example/v1","provider":"compatible"});
+    let mut first = profile("DeepSeek");
+    first["apiKey"] = "fixture-one".into();
+    db.apply("saveAi", first)?;
+    // A pre-profile 0.5.6 configuration must work before the next save.
+    let mut legacy: V = serde_json::from_slice(&std::fs::read(&path)?)?;
+    for key in ["profileId", "profileName", "otherProfiles"] {
+        legacy.as_object_mut().unwrap().remove(key);
+    }
+    std::fs::write(&path, legacy.to_string())?;
+    let mut db = init(dir.path())?;
+    let old = db.snapshot()["ai"].clone();
+    assert_eq!(old["profiles"].as_array().unwrap().len(), 1);
+    let id = old["profileId"].clone();
+    assert!(id.is_string());
+    let mut next = profile("OpenAI");
+    next["newProfile"] = true.into();
+    let blank = db.apply("saveAi", next)?;
+    assert_eq!(blank["ai"]["hasApiKey"], false);
+    let second = blank["ai"]["profileId"].clone();
+    assert_ne!(second, id);
+    let mut edit = profile("OpenAI");
+    edit["profileId"] = second.clone();
+    edit["apiKey"] = "fixture-two".into();
+    edit["stream"] = true.into();
+    db.apply("saveAi", edit)?;
+    let mut db = init(dir.path())?;
+    let current = db.snapshot();
+    assert_eq!(current["ai"]["profileId"], second);
+    assert_eq!(current["ai"]["profiles"].as_array().unwrap().len(), 2);
+    assert!(!current.to_string().contains("encryptedApiKey"));
+    assert!(!std::fs::read_to_string(&path)?.contains("fixture-"));
+    for (which, secret, stream) in [
+        (&id, "fixture-one", false),
+        (&second, "fixture-two", true),
+        (&id, "fixture-one", false),
+    ] {
+        let selected = db.apply("selectAi", json!({"profileId":which}))?;
+        assert_eq!(&selected["ai"]["profileId"], which);
+        let (_, key, body) =
+            db.ai_request(json!({"prompt":"hello","mode":"ask","profileId":which}))?;
+        assert_eq!(key, secret);
+        assert_eq!(body["stream"], stream);
+        assert!(!body.to_string().contains("fixture-"));
+    }
+    let before = std::fs::read(&path)?;
+    assert!(db
+        .apply("selectAi", json!({"profileId":"unknown"}))
+        .is_err());
+    assert!(db
+        .apply("deleteAi", json!({"profileId":"unknown"}))
+        .is_err());
+    assert_eq!(std::fs::read(&path)?, before);
+    db.apply("deleteAi", json!({"profileId":id}))?;
+    let mut db = init(dir.path())?;
+    assert_eq!(db.snapshot()["ai"]["profileId"], second);
+    assert_eq!(
+        db.ai_request(json!({"prompt":"hi","mode":"ask"}))?.1,
+        "fixture-two"
+    );
+    assert!(db
+        .ai_request(json!({"prompt":"hi","mode":"ask","profileId":id}))
+        .is_err());
+    db.apply("deleteAi", json!({"profileId":second}))?;
+    assert_eq!(db.snapshot()["ai"]["profiles"], json!([]));
+    assert!(!std::fs::read_to_string(&path)?.contains("encryptedApiKey"));
+    Ok(())
+}

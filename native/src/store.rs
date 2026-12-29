@@ -165,7 +165,7 @@ impl Store {
         if self.master.is_none() {
             let empty = self.secrets.as_object().is_some_and(|m| m.is_empty())
                 && list(&self.keys["keys"]).is_empty()
-                && !self.ai["encryptedApiKey"].is_string();
+                && !self.ai_profiles().any(|p| p["encryptedApiKey"].is_string());
             self.master = Some(master(&self.dir, self.web, empty)?)
         }
         Ok(Aes256Gcm::new_from_slice(&**self.master.as_ref().unwrap()).unwrap())
@@ -199,9 +199,6 @@ impl Store {
             return Ok(json!({}));
         }
         Ok(serde_json::from_str(&self.unseal(&secret)?)?)
-    }
-    fn public_ai(&self) -> V {
-        json!({"provider":self.ai["provider"],"model":self.ai["model"],"baseUrl":self.ai["baseUrl"],"hasApiKey":self.ai["encryptedApiKey"].is_string(),"stream":self.ai["stream"] == true})
     }
     pub fn snapshot(&self) -> V {
         let keys:Vec<_>=list(&self.keys["keys"]).iter().map(|k|json!({"name":k["name"],"id":k["id"],"algorithm":k["algorithm"],"fingerprint":k["fingerprint"],"encrypted":k["encrypted"],"hasSavedPassphrase":k["hasSavedPassphrase"]})).collect();
@@ -295,20 +292,8 @@ impl Store {
                 self.persist("hosts.json", &hosts)?;
                 self.hosts = hosts;
             }
-            "saveAi" => {
-                let (mut next, key) = self.ai_draft(&a)?;
-                if !key.is_empty() {
-                    next["encryptedApiKey"] = self
-                        .seal(key)
-                        .map_err(|_| anyhow!("无法加密 API 密钥，请检查安全存储是否可用"))?
-                } else if a["clear"] != true && self.ai["encryptedApiKey"].is_string() {
-                    next["encryptedApiKey"] = self.ai["encryptedApiKey"].clone()
-                }
-                next["version"] = json!(1);
-                self.persist("ai.json", &next)
-                    .map_err(|_| anyhow!("无法保存 AI 配置，请检查数据目录权限和可用空间"))?;
-                self.ai = next;
-            }
+            "saveAi" => self.save_ai(&a)?,
+            "selectAi" | "deleteAi" => self.change_ai(&a, op == "deleteAi")?,
             "saveSession"
             | "deleteSession"
             | "createGroup"
@@ -372,61 +357,8 @@ impl Store {
         }
         Ok(self.snapshot())
     }
-    // Both testing and saving approve the same destination before reusing a key.
-    fn ai_draft<'a>(&self, a: &'a V) -> Result<(V, &'a str)> {
-        let next = ai_config(a)?;
-        let key = text(&a["apiKey"]).trim();
-        ensure!(
-            key.bytes().all(|b| b.is_ascii_graphic()),
-            "API 密钥中不能包含空格、换行或非英文字符"
-        );
-        core(
-            "aiRotate",
-            json!({
-                "current":self.public_ai(),"next":next,"replace":!key.is_empty(),
-                "clear":a["clear"]==true,"confirmOrigin":a["confirmOrigin"]
-            }),
-        )?;
-        Ok((next, key))
-    }
-    fn saved_ai_key(&mut self) -> Result<String> {
-        let key = self.ai["encryptedApiKey"].clone();
-        if !key.is_string() {
-            return Ok(String::new());
-        }
-        self.unseal(&key)
-            .map_err(|_| anyhow!("无法读取已保存的 API 密钥，请检查安全存储或重新输入密钥"))
-    }
-    pub(super) fn ai_test_request(&mut self, a: &V) -> Result<(String, String, V)> {
-        let (cfg, key) = self.ai_draft(a)?;
-        let secret = if key.is_empty() && a["clear"] != true {
-            self.saved_ai_key()?
-        } else {
-            key.to_owned()
-        };
-        let body = json!({"model":cfg["model"],"stream":cfg["stream"],
-            "messages":[{"role":"user","content":"请只回复 OK"}]});
-        Ok((
-            format!("{}/chat/completions", text(&cfg["baseUrl"])),
-            secret,
-            body,
-        ))
-    }
-    pub fn ai_request(&mut self, mut a: V) -> Result<(String, String, V)> {
-        let cfg = ai_config(&self.ai)?;
-        let secret = self.saved_ai_key()?;
-        a["id"] = uid().into();
-        let request = core(
-            "aiRequest",
-            json!({"input":a,"config":self.public_ai(),"available":true}),
-        )?;
-        Ok((
-            format!("{}/chat/completions", text(&cfg["baseUrl"])),
-            secret,
-            request,
-        ))
-    }
 }
+mod profiles;
 fn ai_config(a: &V) -> Result<V> {
     core(
         "aiConfig",
