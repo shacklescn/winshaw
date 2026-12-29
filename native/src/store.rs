@@ -296,19 +296,17 @@ impl Store {
                 self.hosts = hosts;
             }
             "saveAi" => {
-                let mut next = ai_config(&a)?;
-                let key = text(&a["apiKey"]);
-                core(
-                    "aiRotate",
-                    json!({"current":self.public_ai(),"next":next,"replace":!key.is_empty(),"clear":a["clear"]==true}),
-                )?;
+                let (mut next, key) = self.ai_draft(&a)?;
                 if !key.is_empty() {
-                    next["encryptedApiKey"] = self.seal(key)?
+                    next["encryptedApiKey"] = self
+                        .seal(key)
+                        .map_err(|_| anyhow!("无法加密 API 密钥，请检查安全存储是否可用"))?
                 } else if a["clear"] != true && self.ai["encryptedApiKey"].is_string() {
                     next["encryptedApiKey"] = self.ai["encryptedApiKey"].clone()
                 }
                 next["version"] = json!(1);
-                self.persist("ai.json", &next)?;
+                self.persist("ai.json", &next)
+                    .map_err(|_| anyhow!("无法保存 AI 配置，请检查数据目录权限和可用空间"))?;
                 self.ai = next;
             }
             "saveSession"
@@ -374,14 +372,49 @@ impl Store {
         }
         Ok(self.snapshot())
     }
+    // Both testing and saving approve the same destination before reusing a key.
+    fn ai_draft<'a>(&self, a: &'a V) -> Result<(V, &'a str)> {
+        let next = ai_config(a)?;
+        let key = text(&a["apiKey"]).trim();
+        ensure!(
+            key.bytes().all(|b| b.is_ascii_graphic()),
+            "API 密钥中不能包含空格、换行或非英文字符"
+        );
+        core(
+            "aiRotate",
+            json!({
+                "current":self.public_ai(),"next":next,"replace":!key.is_empty(),
+                "clear":a["clear"]==true,"confirmOrigin":a["confirmOrigin"]
+            }),
+        )?;
+        Ok((next, key))
+    }
+    fn saved_ai_key(&mut self) -> Result<String> {
+        let key = self.ai["encryptedApiKey"].clone();
+        if !key.is_string() {
+            return Ok(String::new());
+        }
+        self.unseal(&key)
+            .map_err(|_| anyhow!("无法读取已保存的 API 密钥，请检查安全存储或重新输入密钥"))
+    }
+    pub(super) fn ai_test_request(&mut self, a: &V) -> Result<(String, String, V)> {
+        let (cfg, key) = self.ai_draft(a)?;
+        let secret = if key.is_empty() && a["clear"] != true {
+            self.saved_ai_key()?
+        } else {
+            key.to_owned()
+        };
+        let body = json!({"model":cfg["model"],"stream":cfg["stream"],
+            "messages":[{"role":"user","content":"请只回复 OK"}]});
+        Ok((
+            format!("{}/chat/completions", text(&cfg["baseUrl"])),
+            secret,
+            body,
+        ))
+    }
     pub fn ai_request(&mut self, mut a: V) -> Result<(String, String, V)> {
         let cfg = ai_config(&self.ai)?;
-        let key = self.ai["encryptedApiKey"].clone();
-        let secret = if key.is_string() {
-            self.unseal(&key)?
-        } else {
-            String::new()
-        };
+        let secret = self.saved_ai_key()?;
         a["id"] = uid().into();
         let request = core(
             "aiRequest",
@@ -395,10 +428,9 @@ impl Store {
     }
 }
 fn ai_config(a: &V) -> Result<V> {
-    let url = reqwest::Url::parse(text(&a["baseUrl"]))?;
     core(
         "aiConfig",
-        json!({"baseUrl":a["baseUrl"],"provider":a["provider"],"model":a["model"],"stream":a["stream"],"host":url.host_str(),"href":url.to_string(),"credentials":!url.username().is_empty()||url.password().is_some(),"protocol":format!("{}:",url.scheme())}),
+        json!({"baseUrl":a["baseUrl"],"provider":a["provider"],"model":a["model"],"stream":a["stream"]}),
     )
 }
 

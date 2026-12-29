@@ -558,6 +558,9 @@ impl App {
                 if self.saving {
                     ui.place(xy(foot.min, width - 50., 14., 30., 30.), e::Spinner::new());
                 } else {
+                    if name == "AI 服务" {
+                        self.ai_test_button(ui, xy(foot.min, width - 234., 13., 110., 34.));
+                    }
                     if session
                         && control(
                             ui,
@@ -933,7 +936,7 @@ impl App {
                 field(ui, &mut self.form, "localPath", "本地目录", false);
                 ui.small("⌘T 新终端     ⌘W 关闭标签     ⌘+ / ⌘− 调整字号     ⌘0 恢复");
             }
-            "AI 服务" => assistant::view::settings(ui, &mut self.form),
+            "AI 服务" => self.ai_settings(ui),
             "快捷命令" => {
                 let mut send = None;
                 let mut del = None;
@@ -1234,6 +1237,7 @@ impl App {
             "重命名分组" => json!({"op":"renameGroup","name":a["name"],"next":a["next"]}),
             "偏好设置" => json!({"op":"saveSettings","input":a}),
             "AI 服务" => {
+                self.reset_ai_test();
                 a["op"] = "saveAi".into();
                 a
             }

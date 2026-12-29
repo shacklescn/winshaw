@@ -376,6 +376,7 @@ impl App {
                 }
             }
             "prompt" => self.prompts.push_back(v),
+            "aiTest" => self.receive_ai_test(&v),
             "ai" | "aiPartial" => self.assistant.receive(&v),
             "error" if v["op"] == "askAi" => self.assistant.receive(&v),
             "error" => {
@@ -436,6 +437,7 @@ impl App {
         }
     }
     fn open(&mut self, name: &str, form: V) {
+        self.reset_ai_test();
         self.dialog = name.into();
         self.form = form;
         self.saving = false;
@@ -444,6 +446,7 @@ impl App {
         self.alert.clear()
     }
     fn dismiss(&mut self) {
+        self.reset_ai_test();
         self.save_connect = false;
         self.dialog.clear();
         self.form = V::Null;
@@ -741,7 +744,6 @@ impl App {
         });
     }
 }
-impl App {}
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &Context, raw: &mut e::RawInput) {
         self.terminal_keys(ctx, raw);

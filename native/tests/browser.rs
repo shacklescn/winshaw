@@ -87,13 +87,14 @@ async fn seed_assistant(data: &std::path::Path) -> Result<tokio::sync::mpsc::Rec
     let address = listener.local_addr()?;
     let config = json!({
         "version": 1, "provider": "compatible", "model": "本地测试模型",
-        "baseUrl": format!("http://{address}/v1")
+        "baseUrl": format!("http://{address}")
     });
     fs::write(data.join("ai.json"), config.to_string())?;
     let (tx, rx) = tokio::sync::mpsc::channel(4);
-    let answer = move |Json(body): Json<V>| {
+    let answer = move |headers: axum::http::HeaderMap, Json(body): Json<V>| {
         let tx = tx.clone();
         async move {
+            assert_eq!(headers["authorization"], "Bearer browser-fixture");
             let followup = body["messages"].as_array().unwrap().len() > 2;
             tx.send(body).await.unwrap();
             let content = if followup {
@@ -104,7 +105,12 @@ async fn seed_assistant(data: &std::path::Path) -> Result<tokio::sync::mpsc::Rec
             Json(json!({"choices":[{"message":{"content":content}}]}))
         }
     };
-    let router = Router::new().route("/v1/chat/completions", post(answer));
+    let router = Router::new()
+        .route("/v1/chat/completions", post(answer))
+        .route(
+            "/chat/completions",
+            post(|| async { "<html>gateway</html>" }),
+        );
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     Ok(rx)
 }
@@ -398,8 +404,33 @@ async fn smoke() -> Result<()> {
         b.click(1110, 200).await?;
         b.capture("ai-home").await?;
         b.click(1240, 124).await?;
+        b.click(520, 469).await?;
+        b.call("Input.insertText", json!({"text":"browser-fixture"}))
+            .await?;
+        b.click(842, 638).await?;
+        b.click(1240, 124).await?;
         b.capture("ai-config").await?;
-        b.key("Escape", 27).await?;
+        let config_file = data.join("ai.json");
+        let original = fs::read(&config_file)?;
+        let initial: V = serde_json::from_slice(&original)?;
+        assert!(initial["encryptedApiKey"].is_string());
+        b.click(726, 638).await?;
+        b.capture("ai-test-error").await?;
+        b.click(844, 294).await?;
+        b.click(726, 638).await?;
+        let probe = tokio::time::timeout(Duration::from_secs(2), requests.recv())
+            .await?
+            .context("AI connection test")?;
+        assert_eq!(
+            probe["messages"],
+            json!([{"role":"user","content":"请只回复 OK"}])
+        );
+        b.capture("ai-test-success").await?;
+        assert_eq!(fs::read(&config_file)?, original);
+        b.click(842, 638).await?;
+        let saved: V = serde_json::from_slice(&fs::read(&config_file)?)?;
+        assert!(saved["baseUrl"].as_str().unwrap().ends_with("/v1"));
+        assert_eq!(saved["encryptedApiKey"], initial["encryptedApiKey"]);
         b.click(1176, 26).await?;
         b.capture("ai-dark").await?;
         b.click(1176, 26).await?;

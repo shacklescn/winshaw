@@ -91,6 +91,7 @@ struct Inner {
     stop: CancellationToken,
     transfers: tokio::sync::Semaphore,
     ai: Mutex<Option<CancellationToken>>,
+    ai_test: Mutex<Option<CancellationToken>>,
 }
 // A declined prompt is a normal user action, separate from network and
 // authentication errors. Keep its identity across anyhow context layers.
@@ -117,6 +118,7 @@ pub fn start(db: Shared) -> (mpsc::Sender<V>, mpsc::Receiver<V>) {
         stop: CancellationToken::new(),
         transfers: tokio::sync::Semaphore::new(2),
         ai: Mutex::default(),
+        ai_test: Mutex::default(),
     }));
     tokio::spawn(async move {
         c.send(c.0.db.lock().await.snapshot()).await;
@@ -217,12 +219,14 @@ impl Client {
                     let _ = job.send(text(&a["action"]).to_owned());
                 }
             }
-            "askAi" | "cancelAi" => {
-                let mut current = self.0.ai.lock().await;
+            "askAi" | "cancelAi" | "testAi" | "cancelAiTest" => {
+                let testing = matches!(op, "testAi" | "cancelAiTest");
+                let slot = if testing { &self.0.ai_test } else { &self.0.ai };
+                let mut current = slot.lock().await;
                 if let Some(previous) = current.take() {
                     previous.cancel();
                 }
-                if op == "cancelAi" {
+                if matches!(op, "cancelAi" | "cancelAiTest") {
                     return Ok(());
                 }
                 let cancel = self.0.stop.child_token();
@@ -232,11 +236,15 @@ impl Client {
                     let result = tokio::select! {
                         biased;
                         _ = cancel.cancelled() => return,
-                        v = c.ai(&a) => v
+                        v = c.ai(&a, testing) => v
                     };
-                    let mut event = result.unwrap_or_else(
-                        |e| json!({"event":"error","op":"askAi","message":format!("{e:#}")}),
-                    );
+                    let mut event = result.unwrap_or_else(|e| {
+                        if testing {
+                            json!({"event":"aiTest","ok":false,"message":e.to_string()})
+                        } else {
+                            json!({"event":"error","op":"askAi","message":e.to_string()})
+                        }
+                    });
                     event["seq"] = a["seq"].clone();
                     c.send(event).await;
                 });

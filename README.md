@@ -1,22 +1,21 @@
 # winshaw
 
-**winshaw 0.5.5 正式版** 提供 macOS 和浏览器 SSH 终端、SFTP 文件工作区与 AI 助手。`main` 分支的 Rust 工作区是主项目，包含桌面应用、Web 服务和界面。
+**winshaw 0.5.6 正式版** 提供 macOS 和浏览器 SSH 终端、SFTP 文件工作区与 AI 助手。`main` 分支的 Rust 工作区是主项目，包含桌面应用、Web 服务和界面。
 
-[GitHub Releases](https://github.com/shacklescn/winshaw/releases/tag/v0.5.5) · [Apple Silicon 安装包](https://github.com/shacklescn/winshaw/releases/download/v0.5.5/winshaw-0.5.5-arm64.dmg) · [Docker Hub](https://hub.docker.com/r/qinwenxiang/winshaw/tags) · [升级说明](docs/RUST.md) · [验证记录](docs/VALIDATION-0.5.5.md)
+[GitHub Releases](https://github.com/shacklescn/winshaw/releases/tag/v0.5.6) · [Apple Silicon 安装包](https://github.com/shacklescn/winshaw/releases/download/v0.5.6/winshaw-0.5.6-arm64.dmg) · [Docker Hub](https://hub.docker.com/r/qinwenxiang/winshaw/tags) · [升级说明](docs/RUST.md) · [验证记录](docs/VALIDATION-0.5.6.md)
 
-## 0.5.5 更新
+## 0.5.6 更新
 
-- **AI 助手**　首页和终端都能打开可调宽度的助手。底部固定输入区，常用任务包括生成命令、解释命令、排查报错和分析日志。
-- **按标签追问**　每个终端保留自己的草稿和对话。支持可选的流式回答，停止生成后可以继续编辑原问题。
-- **引用终端选区**　右击选中的内容，选择“用 AI 分析选区”。可以在发送前查看、删改或移除引用。
-- **逐段预览**　可独立复制每段代码。完整的 Shell 命令可先在原标签预览和编辑，核对目标终端后再手动发送。
+- **修改地址可沿用密钥**　在同一服务补上 `/v1` 或更改路径，密钥留空即可。切换域名、协议或端口时，核对目标并勾选允许复用，无需重新输入。
+- **测试连接**　使用当前表单向模型发送一条简短请求，检查地址、认证和模型是否可用。测试会显示回答方式和耗时，点击“保存”才会更新配置。
+- **中文报错**　针对网页响应、接口格式、身份验证、限流和超时提供中文提示。只填写了域名时，可按服务商要求点击“补上 /v1”。
 
 ## 安装和升级
 
 - **Mac** 下载 DMG 后核对发布页的 `SHA256SUMS`。结束传输、退出旧版，打开镜像，将 `winshaw.app` 拖到同一窗口的 `Applications`（应用程序）快捷方式上。支持 Apple Silicon，采用本地临时签名，尚未通过 Apple 公证。
-- **从 0.5.0 至 0.5.4 升级** 退出旧版，替换应用，保留本机配置和钥匙串项目即可。
+- **从 0.5.0 至 0.5.5 升级** 退出旧版，替换应用，保留本机配置和钥匙串项目即可。
 - **从 0.4.7 升级** 保留旧数据目录和钥匙串项目。在原来的 macOS 用户下打开新版并允许钥匙串访问，自动迁移已保存的密码、SSH Key 和口令。已使用 Rust 预览版的用户可以继续使用原预览版配置。[详细步骤](docs/RUST.md)
-- **Docker** 使用 `docker pull qinwenxiang/winshaw:0.5.5`，同一标签包含 linux/amd64 和 linux/arm64。沿用完整的 `/data` 卷和原密钥来源。预览版用户切换前请核对卷名。[容器部署和离线安装](docs/DOCKER.md)
+- **Docker** 使用 `docker pull qinwenxiang/winshaw:0.5.6`，同一标签包含 linux/amd64 和 linux/arm64。沿用完整的 `/data` 卷和原密钥来源。预览版用户切换前请核对卷名。[容器部署和离线安装](docs/DOCKER.md)
 
 ## 项目结构
 
@@ -38,12 +37,12 @@ cargo run --locked -p winshaw --bin winshaw
 cargo run --locked -p xtask -- mac
 ```
 
-交付文件统一放在主项目的 `releases/` 目录。即使从 Git 关联工作树打包，也会使用主工作树的目录。运行 `cargo run -q --locked -p xtask -- release-dir` 可查看绝对路径。Apple Silicon 安装包位于 `releases/winshaw-0.5.5-arm64.dmg`，应用位于 `releases/0.5.5/mac-arm64/winshaw.app`。
+交付文件统一放在主项目的 `releases/` 目录。即使从 Git 关联工作树打包，也会使用主工作树的目录。运行 `cargo run -q --locked -p xtask -- release-dir` 可查看绝对路径。Apple Silicon 安装包位于 `releases/winshaw-0.5.6-arm64.dmg`，应用位于 `releases/0.5.6/mac-arm64/winshaw.app`。
 
 在本机启动浏览器版，先通过终端环境或 `.env` 提供独立的 `WINSHAW_PASSWORD`，再执行以下命令。
 
 ```sh
-WINSHAW_IMAGE=winshaw-web:0.5.5 docker compose up -d --build
+WINSHAW_IMAGE=winshaw-web:0.5.6 docker compose up -d --build
 ```
 
 访问 [本机工作区](http://127.0.0.1:3000/)。该工作区可操作容器终端和文件，请仅向可信用户提供访问权限。[Docker 构建、更新与数据目录](docs/DOCKER.md)
@@ -55,4 +54,4 @@ WINSHAW_IMAGE=winshaw-web:0.5.5 docker compose up -d --build
 - “文件”支持双栏拖放、递归复制、传输队列、文件编辑和权限修改。默认按修改日期倒序混排文件和目录。删除在后台运行，可从传输队列停止。远端执行 `sz`、`rz` 可触发 ZMODEM。
 - Mac 按 ⌘I 开关 AI 助手，⌘Enter 发送。支持 Ollama 和 OpenAI 兼容接口。连续对话默认最多引用当前标签最近 4 轮问答，可在输入区下方关闭。[使用方法和数据范围](docs/FEATURES.md#ai-助手)
 
-详见[功能与限制](docs/FEATURES.md)、[构建与测试](docs/RUST.md)和[本次验证记录](docs/VALIDATION-0.5.5.md)。
+详见[功能与限制](docs/FEATURES.md)、[构建与测试](docs/RUST.md)和[本次验证记录](docs/VALIDATION-0.5.6.md)。

@@ -15,6 +15,50 @@ impl Transport for Records {
 }
 
 #[test]
+fn testing_new_settings_is_independent_of_chat_and_ignores_late_responses() {
+    use super::settings::ConnectionTest;
+    let ctx = Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let log = Records::default();
+    let mut app = App::new(&cc, Box::new(log.clone()), false);
+    app.ready = true;
+    app.open(
+        "AI 服务",
+        json!({"baseUrl":"https://test.example/v1","model":"demo"}),
+    );
+    app.assistant.chat("one").prompt = "unsent terminal data".into();
+    app.assistant.ask("one").unwrap();
+    app.start_ai_test();
+    let msg = log.0.borrow().last().unwrap().clone();
+    assert_eq!(msg["op"], "testAi");
+    assert!(!msg.to_string().contains("terminal data"));
+    app.reset_ai_test();
+    assert_eq!(log.0.borrow().last().unwrap()["op"], "cancelAiTest");
+    app.start_ai_test();
+    app.receive_ai_test(&json!({"seq":msg["seq"],"ok":true}));
+    assert!(matches!(app.assistant.test, ConnectionTest::Running));
+    app.dismiss();
+    assert!(matches!(app.assistant.test, ConnectionTest::Idle));
+    assert!(app.assistant.busy("one"));
+    assert_eq!(app.assistant.chat("one").prompt, "unsent terminal data");
+}
+
+#[test]
+fn reuse_confirmation_identifies_exact_destination() {
+    use super::settings::new_origin;
+    let old = "https://test.example";
+    assert_eq!(new_origin(old, "https://TEST.example:443/v1"), None);
+    assert_eq!(
+        new_origin(old, "https://test.example:8443/path").as_deref(),
+        Some("https://test.example:8443")
+    );
+    assert_eq!(
+        new_origin(old, "https://next.example/v1").as_deref(),
+        Some("https://next.example")
+    );
+}
+
+#[test]
 fn preview_only_runs_in_its_original_tab_after_confirmation() {
     let ctx = Context::default();
     let cc = eframe::CreationContext::_new_kittest(ctx.clone());

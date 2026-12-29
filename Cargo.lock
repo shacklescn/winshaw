@@ -6161,7 +6161,7 @@ dependencies = [
 
 [[package]]
 name = "winshaw"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm 0.10.3",
@@ -6201,18 +6201,19 @@ dependencies = [
 
 [[package]]
 name = "winshaw-core"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "anyhow",
  "futures-util",
  "regex-lite",
  "serde_json",
+ "url",
  "uuid",
 ]
 
 [[package]]
 name = "winshaw-ui"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -6228,6 +6229,7 @@ dependencies = [
  "rfd",
  "serde_json",
  "unicode-width",
+ "url",
  "vt100",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -6317,7 +6319,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "anyhow",
  "flate2",

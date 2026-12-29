@@ -266,8 +266,6 @@ impl Panel<'_> {
             .with_min_y(head.bottom() + 9.)
             .with_max_y(compose.top() - 12.);
         if !chat.error.is_empty() || self.blocked || chat.notice.is_some() {
-            let note = body.with_min_y(body.bottom() - 33.);
-            body.max.y -= 37.;
             let (msg, c) = if !chat.error.is_empty() {
                 (
                     chat.error.as_str(),
@@ -282,15 +280,20 @@ impl Panel<'_> {
             } else {
                 (chat.notice.as_ref().unwrap().0.as_str(), accent)
             };
+            let layout = ui.painter().layout(
+                msg.into(),
+                FontId::new(12., title_family()),
+                c,
+                body.width() - 43.,
+            );
+            let note = body.with_min_y(body.bottom() - (layout.size().y + 13.).max(33.));
+            body.max.y = note.top() - 4.;
             ui.painter()
                 .rect_filled(note, 7., surface.lerp_to_gamma(c, 0.09));
-            single_line(
-                ui,
-                note.shrink2(vec2(10., 0.)).with_max_x(note.right() - 30.),
-                msg,
-                12.,
+            ui.painter().galley(
+                note.left_center() + vec2(10., -layout.size().y * 0.5),
+                layout,
                 c,
-                false,
             );
             if !self.blocked
                 && control(
@@ -601,141 +604,4 @@ impl Panel<'_> {
             *action = Action::Ask;
         }
     }
-}
-
-pub(crate) fn settings(ui: &mut Ui, v: &mut V) {
-    let w = ui.available_width();
-    let ink = ui.visuals().text_color();
-    let dim = muted(ui);
-    let selected = v["provider"] == "ollama";
-    let choices = bar(ui, 45.);
-    for (i, (icon, caption, provider)) in [
-        (ic::CPU, "Ollama", "ollama"),
-        (ic::CLOUD, "OpenAI 兼容接口", "compatible"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        if control(
-            ui,
-            xy(
-                choices.min,
-                i as f32 * (w + 10.) * 0.5,
-                0.,
-                (w - 10.) * 0.5,
-                38.,
-            ),
-            &format!("{icon}  {caption}"),
-            "",
-            if (i == 0) == selected {
-                Style::On
-            } else {
-                Style::Outline
-            },
-            14.,
-        )
-        .clicked()
-            && v["provider"] != provider
-        {
-            v["provider"] = provider.into();
-            let local = "http://127.0.0.1:11434/v1";
-            if provider == "compatible" && v["baseUrl"] == local {
-                v["baseUrl"] = "".into();
-            }
-            if provider == "ollama" && t(&v["baseUrl"]).is_empty() {
-                v["baseUrl"] = local.into();
-            }
-            v["apiKey"] = "".into();
-        }
-    }
-    for (key, title, hint) in [
-        (
-            "baseUrl",
-            "接口地址",
-            if selected {
-                "http://127.0.0.1:11434/v1"
-            } else {
-                "https://…/v1"
-            },
-        ),
-        (
-            "model",
-            "模型名称",
-            if selected {
-                "输入已安装的模型名称"
-            } else {
-                "输入服务商提供的模型 ID"
-            },
-        ),
-        (
-            "apiKey",
-            "API 密钥",
-            if v["hasApiKey"] == true {
-                "已保存，留空继续使用"
-            } else {
-                "本地服务无需认证时可留空"
-            },
-        ),
-    ] {
-        ui.add_space(9.);
-        let label = bar(ui, 25.);
-        title_text(ui, label, title, 13., ink);
-        if key == "baseUrl" {
-            text(
-                ui,
-                label.right_center(),
-                Align2::RIGHT_CENTER,
-                "HTTPS 或本机 HTTP，包含 /v1",
-                11.5,
-                dim,
-            );
-        }
-        let input = bar(ui, 37.);
-        let mut value = t(&v[key]).to_owned();
-        let edit = ui.put(
-            input,
-            TextEdit::singleline(&mut value)
-                .id_salt(("ai-setting", key))
-                .password(key == "apiKey")
-                .margin(vec2(10., 6.))
-                .vertical_align(Align::Center)
-                .min_size(vec2(0., 36.))
-                .desired_width(f32::INFINITY)
-                .hint_text(hint),
-        );
-        if edit.changed() {
-            v[key] = value.into();
-            if key == "apiKey" {
-                v["clear"] = false.into();
-            }
-        }
-    }
-    ui.add_space(11.);
-    if v["hasApiKey"] == true {
-        toggle(ui, v, "clear", "移除已保存的密钥");
-        if v["clear"] == true {
-            v["apiKey"] = "".into();
-        }
-    }
-    toggle(ui, v, "stream", "流式回答（逐步显示模型输出）");
-    ui.add_space(13.);
-    let hint = bar(ui, 39.);
-    ui.painter()
-        .rect_filled(hint, 8., chrome(ui.visuals().dark_mode));
-    text(
-        ui,
-        hint.left_center() + vec2(19., 0.),
-        Align2::CENTER_CENTER,
-        ic::SHIELD_CHECK,
-        17.,
-        tint(ui),
-    );
-    single_line(
-        ui,
-        hint.with_min_x(hint.left() + 36.),
-        "仅在发送问题时提交内容。更换服务或模型会清空对话记录。",
-        12.,
-        dim,
-        false,
-    );
 }

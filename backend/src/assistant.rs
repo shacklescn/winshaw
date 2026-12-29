@@ -1,4 +1,5 @@
 use super::*;
+use url::Url;
 pub fn request(a: &V) -> Result<V> {
     let i = &a["input"];
     let task = match text(&i["mode"]) {
@@ -79,24 +80,27 @@ pub fn config(a: &V) -> Result<V> {
     if !matches!(text(&a["provider"]), "compatible" | "ollama") {
         return Err("AI 服务类型无效".into());
     }
-    if !clean(&a["baseUrl"], 2048)
-        || text(&a["baseUrl"]).contains(['?', '#'])
-        || text(&a["href"]).is_empty()
-    {
-        return Err("AI 服务地址无效".into());
+    let raw = text(&a["baseUrl"]).trim();
+    if !clean(&a["baseUrl"], 2048) || raw.contains(['?', '#', '\\']) {
+        return Err("接口地址不能含查询参数、片段或反斜杠".into());
     }
-    if a["credentials"] == true
-        || !(a["protocol"] == "https:"
-            || a["protocol"] == "http:"
-                && matches!(text(&a["host"]), "localhost" | "127.0.0.1" | "[::1]"))
+    let url = Url::parse(raw).map_err(|_| "请填写完整的接口地址，例如 https://example.com/v1")?;
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("请勿在接口地址中填写账号或密码".into());
+    }
+    if !(url.scheme() == "https"
+        || url.scheme() == "http"
+            && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")))
     {
         return Err("AI 服务地址必须使用 HTTPS 或本机 HTTP".into());
     }
-    if !clean(&a["model"], 256) {
-        return Err("AI 模型名称无效".into());
+    let model = text(&a["model"]).trim();
+    if model.is_empty() || !clean(&a["model"], 256) {
+        return Err("请填写模型名称，最多 256 个字符".into());
     }
     Ok(
-        json!({"provider":a["provider"],"baseUrl":text(&a["href"]).trim_end_matches('/'),"model":text(&a["model"]).trim(),"stream":a["stream"] == true}),
+        json!({"provider":a["provider"],"baseUrl":url.as_str().trim_end_matches('/'),
+              "model":model,"stream":a["stream"] == true}),
     )
 }
 pub fn rotate(a: &V) -> Result<V> {
@@ -106,11 +110,14 @@ pub fn rotate(a: &V) -> Result<V> {
     if a["replace"] == true && a["clear"] == true {
         return Err("请指定新密钥或移除密钥".into());
     }
-    let changed = ["provider", "baseUrl"]
-        .iter()
-        .any(|k| a["next"][k] != a["current"][k]);
-    if changed && a["current"]["hasApiKey"] == true && a["replace"] != true && a["clear"] != true {
-        return Err("更换服务地址或类型时，请提供新密钥或移除已有密钥".into());
+    if a["current"]["hasApiKey"] == true && a["replace"] != true && a["clear"] != true {
+        let target = Url::parse(text(&a["next"]["baseUrl"]))
+            .map_err(|_| "接口地址无效")?
+            .origin();
+        let same = Url::parse(text(&a["current"]["baseUrl"])).is_ok_and(|u| u.origin() == target);
+        if !same && text(&a["confirmOrigin"]) != target.ascii_serialization() {
+            return Err("服务地址已更改，请先确认在新地址使用已保存的密钥".into());
+        }
     }
     Ok(V::Null)
 }

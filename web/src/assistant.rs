@@ -2,6 +2,7 @@
 use super::*;
 use e::{Align2, FontId, Rect, Sense};
 mod message;
+mod settings;
 #[cfg(test)]
 mod tests;
 pub(super) mod view;
@@ -141,6 +142,8 @@ pub(super) struct Assistant {
     chats: HashMap<String, Chat>,
     pending: Option<String>,
     seq: u64,
+    test: settings::ConnectionTest,
+    test_seq: u64,
 }
 
 impl Assistant {

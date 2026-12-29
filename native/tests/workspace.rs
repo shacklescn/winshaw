@@ -553,3 +553,164 @@ async fn cancelled_password_is_distinct_from_a_failed_login() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn assistant_key_follows_paths_but_requires_consent_for_new_origins() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut db = init(dir.path())?;
+    let config = |url: &str| json!({"provider":"compatible","baseUrl":url,"model":"local"});
+    let mut initial = config("https://TEST.example:443");
+    initial["apiKey"] = "fake-test-key".into();
+    db.apply("saveAi", initial)?;
+    let key = || -> Result<V> {
+        let saved: V = serde_json::from_slice(&std::fs::read(dir.path().join("ai.json"))?)?;
+        Ok(saved["encryptedApiKey"].clone())
+    };
+    let sealed = key()?;
+    assert!(sealed.is_string());
+    db.apply("saveAi", config("https://test.example/v1/"))?;
+    assert_eq!(key()?, sealed);
+    for address in [
+        "https://test.example:8443/v1",
+        "https://test.example.other/v1",
+        "http://127.0.0.1:8080/v1",
+    ] {
+        let mut changed = config(address);
+        assert!(db.apply("saveAi", changed.clone()).is_err());
+        changed["confirmOrigin"] = "https://unrelated.example".into();
+        assert!(db.apply("saveAi", changed).is_err());
+    }
+    let mut changed = config("https://other.example/v1");
+    changed["confirmOrigin"] = "https://other.example".into();
+    db.apply("saveAi", changed)?;
+    assert_eq!(key()?, sealed);
+    let mut clear = config("https://test.example/v1");
+    clear["clear"] = true.into();
+    db.apply("saveAi", clear)?;
+    assert!(key()?.is_null());
+    Ok(())
+}
+
+#[tokio::test]
+async fn assistant_test_uses_unsaved_settings_without_touching_disk_or_chat() -> Result<()> {
+    use axum::{http::HeaderMap, routing::post, Json, Router};
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}", listener.local_addr()?);
+    let (seen, mut calls) = mpsc::channel(8);
+    let api = Router::new()
+        .route(
+            "/v1/chat/completions",
+            post(move |headers: HeaderMap, Json(body): Json<V>| {
+                let seen = seen.clone();
+                async move {
+                    let auth = headers
+                        .get("authorization")
+                        .map(|h| h.to_str().unwrap().to_owned());
+                    seen.send((auth, body)).await.unwrap();
+                    Json(json!({"choices":[{"message":{"content":"test answer"}}]}))
+                }
+            }),
+        )
+        .route(
+            "/chat/completions",
+            post(|| async { "<html>private upstream text</html>" }),
+        );
+    let task = tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
+    let dir = tempfile::tempdir()?;
+    let mut db = init(dir.path())?;
+    db.apply(
+        "saveAi",
+        json!({"provider":"compatible","baseUrl":base,"model":"old","apiKey":"old-fixture"}),
+    )?;
+    let path = dir.path().join("ai.json");
+    let before = std::fs::read(&path)?;
+    let (tx, mut rx) = start(Arc::new(Mutex::new(db)));
+    event(&mut rx, "state").await?;
+    tx.send(json!({"op":"askAi","mode":"ask","prompt":"hello","seq":9}))
+        .await?;
+    let failure = event(&mut rx, "error").await?;
+    assert!(
+        failure["message"].as_str().unwrap().contains("网页"),
+        "{failure}"
+    );
+    assert!(!failure.to_string().contains("private upstream"));
+    for (seq, key, clear, expected) in [
+        (1, "", false, Some("Bearer old-fixture")),
+        (2, "new-fixture", false, Some("Bearer new-fixture")),
+        (3, "", true, None),
+    ] {
+        tx.send(json!({"op":"testAi","provider":"compatible","baseUrl":format!("{base}/v1"),"model":"new","apiKey":key,"clear":clear,"seq":seq,"prompt":"private-user-message","context":"private-log","history":[{"prompt":"private","reply":"private"}]})).await?;
+        let result = event(&mut rx, "aiTest").await?;
+        assert_eq!(result["seq"], seq);
+        assert_eq!(result["ok"], true, "{result}");
+        assert!(!result.to_string().contains("fixture"));
+        assert!(!result.to_string().contains("test answer"));
+        let (auth, body) = calls.recv().await.unwrap();
+        assert_eq!(auth.as_deref(), expected);
+        assert_eq!(body["model"], "new");
+        assert!(!body.to_string().contains("private"));
+    }
+    tx.send(json!({"op":"testAi","baseUrl":base,"provider":"compatible","model":"old","seq":4}))
+        .await?;
+    let failure = event(&mut rx, "aiTest").await?;
+    assert_eq!(failure["ok"], false);
+    assert!(failure["message"].as_str().unwrap().contains("/v1"));
+    tx.send(json!({"op":"testAi","baseUrl":"https://other.example/v1","provider":"compatible","model":"old","seq":5})).await?;
+    let denied = event(&mut rx, "aiTest").await?;
+    assert_eq!(denied["ok"], false);
+    assert!(denied["message"].as_str().unwrap().contains("确认"));
+    assert_eq!(std::fs::read(&path)?, before);
+    task.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn assistant_probe_stream_and_cancellation_do_not_interfere_with_chat() -> Result<()> {
+    use axum::{routing::post, Json, Router};
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}/v1", listener.local_addr()?);
+    let (notify, mut pending) = mpsc::channel(2);
+    let api=Router::new().route("/v1/chat/completions", post(move |Json(body):Json<V>|{
+        let notify=notify.clone();
+        async move {
+            if body["model"] == "delay" {
+                notify.send(()).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(400)).await;
+            }
+            if body["model"] == "chat" {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            assert_eq!(body["stream"],true);
+            ([("content-type","text/event-stream")],"data: {\"choices\":[{\"delta\":{\"content\":\"测试成功\"}}]}\n\ndata: [DONE]\n\n")
+        }
+    }));
+    let task = tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
+    let dir = tempfile::tempdir()?;
+    let mut db = init(dir.path())?;
+    let config = |model: &str| json!({"provider":"compatible","baseUrl":base,"model":model,"stream":true,"op":"testAi","seq":19});
+    db.apply("saveAi", config("chat"))?;
+    let (tx, mut rx) = start(Arc::new(Mutex::new(db)));
+    event(&mut rx, "state").await?;
+    tx.send(config("instant")).await?;
+    // Test traffic must not generate chat deltas.
+    let result = tokio::time::timeout(Duration::from_secs(3), rx.recv())
+        .await?
+        .unwrap();
+    assert_eq!(result["event"], "aiTest");
+    assert_eq!(result["stream"], true);
+    assert_eq!(result["ok"], true);
+    tx.send(json!({"op":"askAi","mode":"ask","prompt":"hello","seq":19}))
+        .await?;
+    tx.send(config("delay")).await?;
+    tokio::time::timeout(Duration::from_secs(2), pending.recv())
+        .await?
+        .unwrap();
+    tx.send(json!({"op":"cancelAiTest"})).await?;
+    assert_eq!(event(&mut rx, "aiPartial").await?["seq"], 19);
+    assert_eq!(event(&mut rx, "ai").await?["text"], "测试成功");
+    assert!(tokio::time::timeout(Duration::from_millis(500), rx.recv())
+        .await
+        .is_err());
+    task.abort();
+    Ok(())
+}
