@@ -8,6 +8,40 @@ pub(super) use text::Search;
 // Row zero is the first live row. History rows are negative, regardless of the viewport.
 type Point = (i32, u16);
 
+#[derive(Clone, Copy, PartialEq)]
+enum TabAction {
+    Select,
+    Duplicate,
+    Disconnect,
+    Reconnect,
+    ExportLog,
+    Properties,
+    Close,
+    CloseOthers,
+    CloseAll,
+}
+
+fn tab_context_menu(r: &e::Response, tab: &Tab, count: usize, current: bool) -> Option<TabAction> {
+    use session_menu::Item;
+    use TabAction::*;
+    let shortcut = if current && r.ctx.os() == e::os::OperatingSystem::Mac {
+        "⌘W"
+    } else {
+        ""
+    };
+    let items = [
+        Item::new(Duplicate, "复制会话", ic::COPY_SIMPLE),
+        Item::new(Disconnect, "断开", ic::PLUGS).enabled(tab.status != "已断开"),
+        Item::new(Reconnect, "重新连接", ic::ARROWS_CLOCKWISE),
+        Item::new(ExportLog, "导出日志", ic::FILE_ARROW_DOWN).group(),
+        Item::new(Properties, "属性", ic::SLIDERS_HORIZONTAL).enabled(!tab.session.is_empty()),
+        Item::new(Close, "关闭", ic::X).group().shortcut(shortcut),
+        Item::new(CloseOthers, "关闭其他", ic::TABS).enabled(count > 1),
+        Item::new(CloseAll, "全部关闭", ic::X_CIRCLE).destructive(),
+    ];
+    session_menu::show(r, e::Id::new(("tab-menu", &tab.id)), r.into(), &items)
+}
+
 pub(super) struct TabDrag {
     id: String,
     origin: Pos2,
@@ -583,38 +617,21 @@ impl App {
                                         },
                                         selected,
                                     );
-                                    if tab.is_none() {
-                                        continue;
-                                    }
+                                    let Some(tab) = tab else { continue };
                                     if r.clicked() && moving.is_none() {
-                                        action = Some((
-                                            i,
-                                            if r.interact_pointer_pos()
-                                                .is_some_and(|p| p.x > x.x - 10.)
-                                            {
-                                                "关闭"
-                                            } else {
-                                                "选中"
-                                            },
-                                        ))
+                                        let act = if r
+                                            .interact_pointer_pos()
+                                            .is_some_and(|p| p.x > x.x - 10.)
+                                        {
+                                            TabAction::Close
+                                        } else {
+                                            TabAction::Select
+                                        };
+                                        action = Some((i, act));
                                     }
-                                    r.context_menu(|ui| {
-                                        for name in [
-                                            "复制标签",
-                                            "断开",
-                                            "重新连接",
-                                            "导出日志",
-                                            "属性",
-                                            "关闭",
-                                            "关闭其他",
-                                            "全部关闭",
-                                        ] {
-                                            if ui.button(name).clicked() {
-                                                action = Some((i, name));
-                                                ui.close()
-                                            }
-                                        }
-                                    });
+                                    if let Some(act) = tab_context_menu(r, tab, count, selected) {
+                                        action = Some((i, act));
+                                    }
                                 }
                                 let (plus_rect, _) =
                                     ui.allocate_exact_size(vec2(35., 35.), Sense::hover());
@@ -631,34 +648,38 @@ impl App {
                                     let id = self.tabs[i].id.clone();
                                     let s = self.session(&self.tabs[i].session);
                                     match act {
-                                        "关闭" => self.close(&id),
-                                        "复制标签" => self.connect(&s, Some(id)),
-                                        "断开" => self.send(json!({"op":"disconnect","tab":id})),
-                                        "重新连接" => {
+                                        TabAction::Close => self.close(&id),
+                                        TabAction::Duplicate => self.connect(&s, Some(id)),
+                                        TabAction::Disconnect => {
+                                            self.send(json!({"op":"disconnect","tab":id}))
+                                        }
+                                        TabAction::Reconnect => {
                                             self.select(id);
                                             self.reconnect()
                                         }
-                                        "导出日志" => self.io.save(download(
+                                        TabAction::ExportLog => self.io.save(download(
                                             "winshaw.log",
                                             self.tabs[i].log.make_contiguous(),
                                         )),
-                                        "属性" => {
+                                        TabAction::Properties => {
                                             if !s.is_null() {
                                                 self.open("编辑会话", s)
                                             }
                                         }
-                                        "关闭其他" | "全部关闭" => {
+                                        TabAction::CloseOthers | TabAction::CloseAll => {
                                             let ids: Vec<_> = self
                                                 .tabs
                                                 .iter()
-                                                .filter(|v| v.id != id || act == "全部关闭")
+                                                .filter(|v| {
+                                                    v.id != id || act == TabAction::CloseAll
+                                                })
                                                 .map(|v| v.id.clone())
                                                 .collect();
                                             for key in ids {
                                                 self.close(&key)
                                             }
                                         }
-                                        _ => self.select(id),
+                                        TabAction::Select => self.select(id),
                                     }
                                 }
                                 if ui.input(|i| !i.pointer.primary_down() || !i.focused) {
@@ -1566,6 +1587,94 @@ mod tests {
             .commands
             .iter()
             .any(|c| matches!(c, e::OutputCommand::CopyText(text) if text == &expected)));
+    }
+
+    fn tab_menu(app: &mut App, ctx: &Context, x: f32) -> e::FullOutput {
+        frame(app, ctx, vec![]);
+        let pos = e::pos2(x, 23.);
+        for pressed in [true, false] {
+            frame(
+                app,
+                ctx,
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: e::PointerButton::Secondary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ],
+            );
+        }
+        frame(app, ctx, vec![])
+    }
+
+    fn menu_label(output: &e::FullOutput, label: &str) -> Pos2 {
+        output
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                e::Shape::Text(text) if text.galley.text() == label => {
+                    Some(text.pos + text.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("menu label missing: {label}"))
+    }
+
+    #[test]
+    fn duplicate_session_from_inactive_tab_uses_clicked_host_and_full_row() {
+        let (mut app, ctx) = fixture();
+        app.data = json!({"state":{"sessions":[{"id":"host","name":"server"}]}});
+        app.tabs[0].session = "host".into();
+        let out = tab_menu(&mut app, &ctx, 50.);
+        let label = menu_label(&out, "复制会话");
+        assert!(menu_label(&out, "断开").y - label.y >= 28.);
+        assert_eq!(app.active, "b");
+        // Click blank space on the right, well outside the text.
+        for down in [true, false] {
+            frame(&mut app, &ctx, vec![button(label.x + 92., label.y, down)]);
+        }
+        assert_eq!(app.tabs.len(), 4);
+        assert_eq!(app.tabs[app.current().unwrap()].session, "host");
+        assert!(!e::Popup::is_any_open(&ctx));
+    }
+
+    #[test]
+    fn single_local_menu_ignores_disabled_rows_and_can_duplicate() {
+        let (mut app, ctx) = fixture();
+        ctx.set_os(e::os::OperatingSystem::Mac);
+        app.tabs.retain(|t| t.id == "b");
+        let out = tab_menu(&mut app, &ctx, 65.);
+        assert_eq!(
+            menu_label(&out, "⌘W").y.round(),
+            menu_label(&out, "关闭").y.round()
+        );
+        for label in ["属性", "关闭其他", "复制会话"] {
+            let pos = menu_label(&out, label);
+            assert!(e::Popup::is_any_open(&ctx));
+            for down in [true, false] {
+                frame(&mut app, &ctx, vec![button(pos.x, pos.y, down)]);
+            }
+        }
+        assert_eq!(app.tabs.len(), 2);
+        assert_eq!(app.tabs[0].id, "b");
+        assert_eq!(app.current(), Some(1));
+        assert!(app.tabs[1].session.is_empty());
+        assert!(app.dialog.is_empty());
+    }
+
+    #[test]
+    fn close_others_keeps_the_right_clicked_tab() {
+        let (mut app, ctx) = fixture();
+        let out = tab_menu(&mut app, &ctx, 380.);
+        let pos = menu_label(&out, "关闭其他");
+        for down in [true, false] {
+            frame(&mut app, &ctx, vec![button(pos.x, pos.y, down)]);
+        }
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.active, "c");
     }
 
     #[test]

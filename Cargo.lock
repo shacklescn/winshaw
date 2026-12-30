@@ -6161,7 +6161,7 @@ dependencies = [
 
 [[package]]
 name = "winshaw"
-version = "0.5.7"
+version = "0.5.8"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm 0.10.3",
@@ -6201,7 +6201,7 @@ dependencies = [
 
 [[package]]
 name = "winshaw-core"
-version = "0.5.7"
+version = "0.5.8"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -6213,7 +6213,7 @@ dependencies = [
 
 [[package]]
 name = "winshaw-ui"
-version = "0.5.7"
+version = "0.5.8"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -6319,7 +6319,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.5.7"
+version = "0.5.8"
 dependencies = [
  "anyhow",
  "flate2",

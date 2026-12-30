@@ -12,6 +12,7 @@ use chrome::*;
 mod depth;
 mod dialogs;
 mod files;
+mod session_menu;
 mod terminal;
 use files::Pane;
 use terminal::Tab;
@@ -705,7 +706,7 @@ impl App {
         if r.double_clicked() {
             self.connect(s, None)
         }
-        r.on_hover_ui(|ui| {
+        let r = r.on_hover_ui(|ui| {
             ui.label(R::new(t(&s["name"])).family(title_family()).strong());
             ui.label(format!(
                 "{}@{}:{}",
@@ -714,34 +715,57 @@ impl App {
                 s["port"]
             ));
             ui.weak("双击连接 · 右键管理");
-        })
-        .context_menu(|ui| {
-            for action in ["连接", "编辑会话", "复制会话", "切换收藏", "删除会话"]
-            {
-                if ui.button(action).clicked() {
-                    match action {
-                        "连接" => self.connect(s, None),
-                        "编辑会话" => self.open(action, s.clone()),
-                        "复制会话" => {
-                            let mut v = s.clone();
-                            v.as_object_mut().unwrap().remove("id");
-                            v["name"] = format!("{} 副本", t(&s["name"])).into();
-                            self.open("新建会话", v)
-                        }
-                        "切换收藏" => {
-                            let mut v = s.clone();
-                            v["favorite"] = json!(s["favorite"] != true);
-                            self.send(json!({"op":"saveSession","input":v}))
-                        }
-                        _ => self.open(
-                            "确认操作",
-                            json!({"op":"deleteSession","name":s["name"],"id":s["id"]}),
-                        ),
-                    }
-                    ui.close()
-                }
-            }
         });
+        use session_menu::Item;
+        #[derive(Clone, Copy)]
+        enum Action {
+            Connect,
+            Edit,
+            Duplicate,
+            Favorite,
+            Delete,
+        }
+        use Action::*;
+        let favorite = s["favorite"] == true;
+        let items = [
+            Item::new(Connect, "连接", ic::PLUG),
+            Item::new(Edit, "编辑会话", ic::PENCIL_SIMPLE).group(),
+            Item::new(Duplicate, "复制会话", ic::COPY_SIMPLE),
+            Item::new(
+                Favorite,
+                if favorite {
+                    "取消收藏"
+                } else {
+                    "添加收藏"
+                },
+                ic::STAR,
+            ),
+            Item::new(Delete, "删除会话", ic::TRASH)
+                .group()
+                .destructive(),
+        ];
+        let id = e::Id::new(("session-menu", t(&s["id"])));
+        if let Some(action) = session_menu::show(&r, id, e::PopupAnchor::PointerFixed, &items) {
+            match action {
+                Connect => self.connect(s, None),
+                Edit => self.open("编辑会话", s.clone()),
+                Duplicate => {
+                    let mut v = s.clone();
+                    v.as_object_mut().unwrap().remove("id");
+                    v["name"] = format!("{} 副本", t(&s["name"])).into();
+                    self.open("新建会话", v)
+                }
+                Favorite => {
+                    let mut v = s.clone();
+                    v["favorite"] = json!(!favorite);
+                    self.send(json!({"op":"saveSession","input":v}))
+                }
+                Delete => self.open(
+                    "确认操作",
+                    json!({"op":"deleteSession","name":s["name"],"id":s["id"]}),
+                ),
+            }
+        }
     }
 }
 impl eframe::App for App {

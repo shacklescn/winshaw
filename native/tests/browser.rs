@@ -150,16 +150,29 @@ impl Browser {
         Ok(())
     }
     async fn click(&mut self, x: u32, y: u32) -> Result<()> {
+        self.mouse_click(x, y, "left").await
+    }
+    async fn mouse_click(&mut self, x: u32, y: u32, button: &str) -> Result<()> {
         for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
             self.call(
                 "Input.dispatchMouseEvent",
-                json!({"type":kind,"x":x,"y":y,"button":"left","clickCount":1}),
+                json!({"type":kind,"x":x,"y":y,"button":button,"clickCount":1}),
             )
             .await?;
             sleep(Duration::from_millis(50)).await;
         }
         sleep(Duration::from_millis(200)).await;
         Ok(())
+    }
+    async fn context_menu(&mut self, x: u32, y: u32, name: &str) -> Result<()> {
+        self.mouse_click(x, y, "right").await?;
+        self.call(
+            "Input.dispatchMouseEvent",
+            json!({"type":"mouseMoved","x":x+57,"y":y+43}),
+        )
+        .await?;
+        sleep(Duration::from_millis(160)).await;
+        self.capture(name).await
     }
     async fn drag(
         &mut self,
@@ -583,7 +596,11 @@ async fn smoke() -> Result<()> {
         b.capture("ssh-connected").await?;
         b.click(1176, 26).await?;
         b.capture("ssh-dark").await?;
+        b.context_menu(316, 120, "tab-menu-dark").await?;
+        b.key("Escape", 27).await?;
         b.click(1176, 26).await?;
+        b.context_menu(139, 363, "session-menu").await?;
+        b.key("Escape", 27).await?;
         let after: V = serde_json::from_slice(&fs::read(data.join("state.json"))?)?;
         assert!(
             after["sessions"][0]["lastConnected"].as_u64().unwrap_or(0) > 1,
@@ -657,6 +674,13 @@ async fn smoke() -> Result<()> {
     b.click(410, 120).await?;
     sleep(Duration::from_millis(420)).await;
     b.capture("shell").await?;
+    b.context_menu(316, 119, "tab-menu").await?;
+    // Duplicate the local terminal via the trailing padding of the first row.
+    b.click(419, 163).await?;
+    b.capture("tab-copy").await?;
+    b.context_menu(458, 119, "tab-menu-multiple").await?;
+    b.key("Escape", 27).await?;
+    b.click(518, 119).await?;
     b.click(473, 212).await?;
     // Only the shell completing the filename and retaining focus for Enter can pass.
     if let Some(c) = &container {
