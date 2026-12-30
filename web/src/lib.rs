@@ -12,7 +12,7 @@ use chrome::*;
 mod depth;
 mod dialogs;
 mod files;
-mod session_menu;
+mod menu;
 mod terminal;
 use files::Pane;
 use terminal::Tab;
@@ -591,31 +591,14 @@ impl App {
         if hit(Num0) {
             self.zoom(0)
         }
+        if e::Popup::is_any_open(ctx) {
+            return;
+        }
         if self.find && ctx.input_mut(|i| i.consume_key(e::Modifiers::NONE, Escape)) {
             self.find = false;
         } else if ctx.input(|i| i.key_pressed(Escape)) {
             self.focus = false;
             self.find = false
-        }
-    }
-    fn group_menu(&mut self, ui: &mut Ui, g: &str) {
-        if ui.button("新建会话").clicked() {
-            self.create(g);
-            ui.close()
-        }
-        if ui.button("新建分组").clicked() {
-            self.open("新建分组", json!({}));
-            ui.close()
-        }
-        if !g.is_empty() {
-            if ui.button("重命名分组").clicked() {
-                self.open("重命名分组", json!({"name":g,"next":g}));
-                ui.close()
-            }
-            if ui.button("移除分组，保留会话").clicked() {
-                self.open("确认操作", json!({"op":"deleteGroup","name":g}));
-                ui.close()
-            }
         }
     }
     fn icon(&mut self, ui: &Ui, s: &V) -> Option<e::TextureId> {
@@ -716,7 +699,7 @@ impl App {
             ));
             ui.weak("双击连接 · 右键管理");
         });
-        use session_menu::Item;
+        use menu::Item;
         #[derive(Clone, Copy)]
         enum Action {
             Connect,
@@ -745,7 +728,7 @@ impl App {
                 .destructive(),
         ];
         let id = e::Id::new(("session-menu", t(&s["id"])));
-        if let Some(action) = session_menu::show(&r, id, e::PopupAnchor::PointerFixed, &items) {
+        if let Some(action) = menu::show(&r, id, e::PopupAnchor::PointerFixed, &items) {
             match action {
                 Connect => self.connect(s, None),
                 Edit => self.open("编辑会话", s.clone()),

@@ -242,68 +242,6 @@ pub(super) fn bar(ui: &mut Ui, h: f32) -> Rect {
     ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover())
         .0
 }
-const MENU: [(&str, &[(&str, &str)]); 7] = [
-    (
-        "文件",
-        &[
-            ("新建会话", "⌘N"),
-            ("新建本地终端", "⌘T"),
-            ("导入会话", ""),
-            ("导出会话", ""),
-            ("关闭当前标签", "⌘W"),
-        ],
-    ),
-    (
-        "编辑",
-        &[("编辑当前会话", ""), ("搜索会话", "⌘K"), ("搜索终端", "⌘F")],
-    ),
-    (
-        "查看",
-        &[
-            ("终端", "⌘1"),
-            ("文件管理", "⌘2"),
-            ("会话管理器", ""),
-            ("切换主题", ""),
-            ("增大终端字号", "⌘+"),
-            ("减小终端字号", "⌘−"),
-            ("最大化 / 还原", ""),
-        ],
-    ),
-    (
-        "工具",
-        &[
-            ("终端设置…", "⌘,"),
-            ("SSH Key 管理", ""),
-            ("AI 助手", "⌘I"),
-            ("双终端分屏", ""),
-            ("广播输入", ""),
-            ("命令片段", ""),
-            ("主机指纹", ""),
-            ("导出日志", ""),
-        ],
-    ),
-    (
-        "标签",
-        &[
-            ("新建本地终端", "⌘T"),
-            ("添加连接", ""),
-            ("复制会话", ""),
-            ("断开", ""),
-            ("重新连接", ""),
-            ("关闭当前标签", "⌘W"),
-        ],
-    ),
-    (
-        "窗口",
-        &[
-            ("会话管理器", ""),
-            ("结束分屏", ""),
-            ("组合输入", ""),
-            ("传输队列", ""),
-        ],
-    ),
-    ("帮助", &[("关于 winshaw 与快捷键", "")]),
-];
 impl App {
     pub(super) fn login_screen(&mut self, ctx: &Context) {
         use Style::*;
@@ -605,39 +543,7 @@ impl App {
                     .is_some_and(|i| self.tabs[i].status != "已断开");
                 let compact = w < 1040.;
                 let mw = if compact { 37. } else { 43. };
-                for (n, (title, entries)) in MENU.iter().enumerate() {
-                    let rect = xy(o, 11. + n as f32 * mw, 7., mw, 30.);
-                    let resp = control(ui, rect, title, "", Plain, 13.);
-                    e::Popup::menu(&resp).width(230.).show(|ui| {
-                        ui.spacing_mut().item_spacing = vec2(0., 1.);
-                        for &(cmd, key) in *entries {
-                            let enabled = match cmd {
-                                "断开" => online,
-                                "重新连接" => !online && !self.tabs.is_empty(),
-                                "编辑当前会话" => self
-                                    .current()
-                                    .is_some_and(|i| !self.tabs[i].session.is_empty()),
-                                "双终端分屏" | "广播输入" => self.tabs.len() >= 2,
-                                "结束分屏" => self.split.is_some(),
-                                "搜索终端" | "关闭当前标签" | "复制会话" | "导出日志" => {
-                                    !self.tabs.is_empty()
-                                }
-                                _ => true,
-                            };
-                            let r = ui.add_enabled(
-                                enabled,
-                                Button::new(cmd)
-                                    .frame(false)
-                                    .min_size(vec2(215., 31.))
-                                    .shortcut_text(key),
-                            );
-                            if r.clicked() {
-                                self.action(cmd);
-                                ui.close()
-                            }
-                        }
-                    });
-                }
+                self.application_menus(ui, o, mw, online);
                 let mut x = 19. + mw * 7.;
                 let sep = |ui: &Ui, x: f32| {
                     ui.painter().vline(
@@ -972,9 +878,8 @@ impl App {
                                 vec2(ui.available_width(), 34.),
                                 Sense::click(),
                             );
-                            if root.hovered() {
-                                ui.painter().rect_filled(row, 6., soft(ui));
-                            }
+                            let root_open = self.group_menu(&root, Some(""));
+                            menu::folder_row(ui, &root, row, root_open, true);
                             let arrow = if self.expanded {
                                 ic::CARET_DOWN
                             } else {
@@ -988,14 +893,7 @@ impl App {
                                 12.,
                                 dim,
                             );
-                            text(
-                                ui,
-                                row.left_center() + vec2(27., 0.),
-                                Align2::LEFT_CENTER,
-                                ic::FOLDER_OPEN,
-                                17.,
-                                tint(ui),
-                            );
+                            menu::folder(ui, row.left_center() + vec2(35., 0.), self.expanded);
                             title_text(
                                 ui,
                                 xy(row.min, 49., 0., row.width() - 52., row.height()),
@@ -1006,7 +904,6 @@ impl App {
                             if root.clicked() {
                                 self.expanded = !self.expanded
                             }
-                            root.context_menu(|ui| self.group_menu(ui, ""));
                             if self.expanded {
                                 for gr in groups.iter().chain(std::iter::once(&V::Null)) {
                                     let g = t(gr);
@@ -1023,9 +920,8 @@ impl App {
                                             vec2(ui.available_width(), 38.),
                                             Sense::click(),
                                         );
-                                        if resp.hovered() {
-                                            ui.painter().rect_filled(r, 6., soft(ui));
-                                        }
+                                        let open = self.group_menu(&resp, Some(g));
+                                        menu::folder_row(ui, &resp, r, open, false);
                                         text(
                                             ui,
                                             r.left_center() + vec2(9., 0.),
@@ -1038,20 +934,13 @@ impl App {
                                             11.,
                                             dim,
                                         );
-                                        text(
-                                            ui,
-                                            r.left_center() + vec2(25., 0.),
-                                            Align2::LEFT_CENTER,
-                                            if folded { ic::FOLDER } else { ic::FOLDER_OPEN },
-                                            16.,
-                                            tint(ui),
-                                        );
+                                        menu::folder(ui, r.left_center() + vec2(34., 0.), !folded);
                                         title_text(
                                             ui,
                                             xy(r.min, 46., 0., r.width() - 88., r.height()),
                                             g,
                                             13.5,
-                                            dim,
+                                            if open { menu::active_ink(ui) } else { label },
                                         );
                                         let count = items.len().to_string();
                                         let chip = xy(r.min, r.width() - 35., 10., 28., 18.);
@@ -1071,8 +960,9 @@ impl App {
                                         if resp.clicked() && !self.collapsed.remove(g) {
                                             self.collapsed.insert(g.into());
                                         }
-                                        resp.on_hover_text(g)
-                                            .context_menu(|ui| self.group_menu(ui, g));
+                                        if !open {
+                                            resp.on_hover_text(g);
+                                        }
                                     }
                                     if !folded {
                                         if items.is_empty() {
@@ -1099,7 +989,7 @@ impl App {
                                 ui.available_size().max(vec2(1., 38.)),
                                 Sense::click(),
                             );
-                            resp.context_menu(|ui| self.group_menu(ui, ""));
+                            self.group_menu(&resp, None);
                             if self.expanded && sessions.is_empty() && blank.height() > 128. {
                                 let pt = blank.center_top() + vec2(0., 42.);
                                 text(ui, pt, Align2::CENTER_CENTER, ic::FOLDER_OPEN, 24., dim);

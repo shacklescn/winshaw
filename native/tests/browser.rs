@@ -166,13 +166,39 @@ impl Browser {
     }
     async fn context_menu(&mut self, x: u32, y: u32, name: &str) -> Result<()> {
         self.mouse_click(x, y, "right").await?;
+        self.hover(x + 57, y + 43).await?;
+        self.capture(name).await
+    }
+    async fn hover(&mut self, x: u32, y: u32) -> Result<()> {
         self.call(
             "Input.dispatchMouseEvent",
-            json!({"type":"mouseMoved","x":x+57,"y":y+43}),
+            json!({"type":"mouseMoved","x":x,"y":y}),
         )
         .await?;
-        sleep(Duration::from_millis(160)).await;
-        self.capture(name).await
+        sleep(Duration::from_millis(200)).await;
+        Ok(())
+    }
+    async fn menus(&mut self, theme: &str) -> Result<()> {
+        self.click(32, 74).await?;
+        self.hover(123, 114).await?;
+        self.capture(&format!("file-menu-{theme}")).await?;
+        for (x, name) in [
+            (75, "edit"),
+            (118, "view"),
+            (161, "tools"),
+            (204, "tabs"),
+            (247, "window"),
+            (290, "help"),
+        ] {
+            self.hover(x, 74).await?;
+            self.capture(&format!("{name}-menu-{theme}")).await?;
+        }
+        self.key("Escape", 27).await?;
+        self.mouse_click(86, 324, "right").await?;
+        self.hover(329, 327).await?;
+        self.capture(&format!("folder-menu-{theme}")).await?;
+        self.key("Escape", 27).await?;
+        Ok(())
     }
     async fn drag(
         &mut self,
@@ -413,6 +439,9 @@ async fn smoke() -> Result<()> {
     .await?;
     sleep(Duration::from_millis(350)).await;
     b.capture("home").await?;
+    if env::var_os("WINSHAW_TEST_IMAGES").is_some() {
+        b.menus("light").await?;
+    }
     if let Some(mut requests) = assistant {
         b.click(1110, 200).await?;
         b.capture("ai-home").await?;
@@ -561,6 +590,9 @@ async fn smoke() -> Result<()> {
         }
         b.click(1176, 26).await?;
         b.capture("home-dark").await?;
+        if env::var_os("WINSHAW_TEST_IMAGES").is_some() {
+            b.menus("dark").await?;
+        }
         let dark: V = serde_json::from_slice(&fs::read(data.join("state.json"))?)?;
         assert_eq!(dark["settings"]["theme"], "dark");
         b.click(1176, 26).await?;

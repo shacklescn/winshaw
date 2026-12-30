@@ -22,7 +22,7 @@ enum TabAction {
 }
 
 fn tab_context_menu(r: &e::Response, tab: &Tab, count: usize, current: bool) -> Option<TabAction> {
-    use session_menu::Item;
+    use menu::Item;
     use TabAction::*;
     let shortcut = if current && r.ctx.os() == e::os::OperatingSystem::Mac {
         "⌘W"
@@ -39,7 +39,7 @@ fn tab_context_menu(r: &e::Response, tab: &Tab, count: usize, current: bool) -> 
         Item::new(CloseOthers, "关闭其他", ic::TABS).enabled(count > 1),
         Item::new(CloseAll, "全部关闭", ic::X_CIRCLE).destructive(),
     ];
-    session_menu::show(r, e::Id::new(("tab-menu", &tab.id)), r.into(), &items)
+    menu::show(r, e::Id::new(("tab-menu", &tab.id)), r.into(), &items)
 }
 
 pub(super) struct TabDrag {
