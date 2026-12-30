@@ -153,11 +153,12 @@ pub struct App {
     active: String,
     serial: u64,
     drag: Option<terminal::TabDrag>,
-    split: Option<String>,
+    split: Option<terminal::Layout>,
+    previous: String,
     broadcast: bool,
     sidebar: bool,
     expanded: bool,
-    collapsed: HashSet<String>,
+    expanded_groups: HashSet<String>,
     search: String,
     filter: usize,
     logos: HashMap<String, e::TextureHandle>,
@@ -234,10 +235,11 @@ impl App {
             serial: 0,
             drag: None,
             split: None,
+            previous: String::new(),
             broadcast: false,
             sidebar: true,
-            expanded: true,
-            collapsed: Default::default(),
+            expanded: false,
+            expanded_groups: Default::default(),
             search: String::new(),
             filter: 0,
             logos: HashMap::new(),
@@ -460,10 +462,10 @@ impl App {
     }
     fn select(&mut self, id: String) {
         if self.active != id {
-            if self.split.as_ref() == Some(&id) {
-                self.split = Some(self.active.clone())
+            if let Some(layout) = &mut self.split {
+                layout.activate(&self.active, &id);
             }
-            self.active = id;
+            self.previous = std::mem::replace(&mut self.active, id);
             self.panes[1] = Pane::default();
             if let Some(i) = self.current() {
                 self.panes[1].path = t(&self.session(&self.tabs[i].session)["remotePath"]).into()
@@ -505,13 +507,11 @@ impl App {
             self.send(json!({"op":"disconnect","tab":id}));
             self.forget_assistant(id);
             self.tabs.remove(i);
-            if self.split.as_deref() == Some(id) {
-                self.split = None
-            }
+            self.drag = None;
+            let in_group = self.split.as_mut().and_then(|layout| layout.remove(id));
+            self.split = self.split.take().and_then(terminal::Layout::into_split);
             if self.active == id {
-                let next = self
-                    .split
-                    .take()
+                let next = in_group
                     .or_else(|| {
                         self.tabs
                             .get(i.min(self.tabs.len().saturating_sub(1)))
@@ -592,6 +592,11 @@ impl App {
             self.zoom(0)
         }
         if e::Popup::is_any_open(ctx) {
+            // Popup::show checks Escape without consuming it. Letting it reach
+            // readline would turn the next character into a Meta command.
+            if ctx.input_mut(|i| i.consume_key(e::Modifiers::NONE, Escape)) {
+                e::Popup::close_all(ctx);
+            }
             return;
         }
         if self.find && ctx.input_mut(|i| i.consume_key(e::Modifiers::NONE, Escape)) {

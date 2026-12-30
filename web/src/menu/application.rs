@@ -57,6 +57,10 @@ const MENUS: [(&str, &[Command]); 7] = [
             cmd("新建本地终端", ic::TERMINAL_WINDOW).shortcut("⌘T"),
             cmd("添加连接", ic::PLUS_CIRCLE),
             cmd("复制会话", ic::COPY_SIMPLE),
+            cmd("平铺所有标签", ic::GRID_FOUR).group(),
+            cmd("左右排列", ic::COLUMNS),
+            cmd("上下排列", ic::ROWS),
+            cmd("合并所有标签组", ic::STACK),
             cmd("断开", ic::PLUGS).group(),
             cmd("重新连接", ic::ARROWS_CLOCKWISE),
             cmd("关闭当前标签", ic::X).group().shortcut("⌘W"),
@@ -82,8 +86,10 @@ impl App {
             "编辑当前会话" => self
                 .current()
                 .is_some_and(|i| !self.tabs[i].session.is_empty()),
-            "双终端分屏" | "广播输入" => self.tabs.len() >= 2,
-            "结束分屏" => self.split.is_some(),
+            "双终端分屏" | "广播输入" | "平铺所有标签" | "左右排列" | "上下排列" => {
+                self.tabs.len() >= 2
+            }
+            "结束分屏" | "合并所有标签组" => self.split.is_some(),
             "搜索终端" | "关闭当前标签" | "复制会话" | "导出日志" => {
                 !self.tabs.is_empty()
             }
@@ -161,7 +167,13 @@ impl App {
             let entries: Vec<_> = MENUS[n]
                 .1
                 .iter()
-                .map(|entry| entry.enabled(self.menu_enabled(entry.action, online)))
+                .map(|entry| {
+                    if entry.action == "双终端分屏" && self.split.is_some() {
+                        cmd("结束分屏", ic::CORNERS_IN).group()
+                    } else {
+                        entry.enabled(self.menu_enabled(entry.action, online))
+                    }
+                })
                 .collect();
             let menu = Popup::menu(&targets[n]).id(id(n)).open_memory(None);
             if let Some(action) = popup(menu, 212., &entries) {

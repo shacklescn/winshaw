@@ -3,6 +3,8 @@ use e::emath::GuiRounding;
 use e::Sense;
 use e::{Event, FontId, Key, Pos2, Rect};
 use vt100::{MouseProtocolEncoding, MouseProtocolMode, Parser};
+mod layout;
+pub(super) use layout::Layout;
 mod text;
 pub(super) use text::Search;
 // Row zero is the first live row. History rows are negative, regardless of the viewport.
@@ -45,7 +47,7 @@ fn tab_context_menu(r: &e::Response, tab: &Tab, count: usize, current: bool) -> 
 pub(super) struct TabDrag {
     id: String,
     origin: Pos2,
-    grab_x: f32,
+    grab_x: Option<f32>, // None when dragging a pane title instead of a tab
 }
 
 struct MovingTab {
@@ -320,6 +322,7 @@ fn keys(events: &[Event], app: bool, paste: bool) -> String {
 impl App {
     fn moving_tab(&mut self, ui: &Ui, slots: &[(Rect, e::Response)]) -> Option<MovingTab> {
         let drag = self.drag.as_ref()?;
+        let grab_x = drag.grab_x?;
         let from = self.tabs.iter().position(|tab| tab.id == drag.id)?;
         let pos = ui.input(|i| i.pointer.interact_pos())?;
         let (source, r) = &slots[from];
@@ -330,7 +333,7 @@ impl App {
         if !(r.dragged() || r.drag_stopped() || quick_drop) {
             return None;
         }
-        if (pos.y - source.center().y).abs() > source.height() {
+        if pos.y >= source.bottom() || pos.y < source.top() - 15. {
             ui.ctx().set_cursor_icon(e::CursorIcon::NotAllowed);
             return None;
         }
@@ -347,7 +350,7 @@ impl App {
             ui.scroll_with_delta(vec2(edge * 10., 0.));
             ui.ctx().request_repaint();
         }
-        let left = (pos.x - drag.grab_x).clamp(
+        let left = (pos.x - grab_x).clamp(
             clip.left(),
             (clip.right() - source.width()).max(clip.left()),
         );
@@ -502,7 +505,7 @@ impl App {
                                             self.drag = Some(TabDrag {
                                                 id: tab.id.clone(),
                                                 origin,
-                                                grab_x: origin.x - rect.left(),
+                                                grab_x: Some(origin.x - rect.left()),
                                             });
                                         }
                                         if self.drag.is_none() && r.hovered() {
@@ -523,6 +526,10 @@ impl App {
                                 }
                                 // Keep hit boxes stationary and paint the floating tab last.
                                 let moving = self.moving_tab(ui, &slots);
+                                let mut groups = HashMap::new();
+                                if let Some(layout) = &self.split {
+                                    layout.numbers(&mut 0, &mut groups);
+                                }
                                 let floating = moving.as_ref().map(|m| m.from);
                                 let order = (0..slots.len())
                                     .filter(|i| Some(*i) != floating)
@@ -579,15 +586,29 @@ impl App {
                                     }
                                     let x = rect.right_center() - vec2(15., 2.5);
                                     if let Some(tab) = tab {
-                                        depth::indicator(
-                                            &p,
-                                            rect.left_center() + vec2(15., -2.5),
-                                            if tab.status == "已连接" {
-                                                GREEN
-                                            } else {
-                                                muted(ui)
-                                            },
-                                        );
+                                        let dot = rect.left_center() + vec2(15., -2.5);
+                                        let status = if tab.status == "已连接" {
+                                            GREEN
+                                        } else {
+                                            muted(ui)
+                                        };
+                                        if let Some(n) = groups.get(tab.id.as_str()) {
+                                            p.rect_filled(
+                                                Rect::from_center_size(dot, vec2(18., 18.)),
+                                                5.,
+                                                tint(ui).gamma_multiply(0.13),
+                                            );
+                                            p.text(
+                                                dot,
+                                                e::Align2::CENTER_CENTER,
+                                                n,
+                                                FontId::monospace(11.),
+                                                menu::active_ink(ui),
+                                            );
+                                            p.circle_filled(dot + vec2(7., 7.), 2.6, status);
+                                        } else {
+                                            depth::indicator(&p, dot, status);
+                                        }
                                         p.text(
                                             x,
                                             e::Align2::CENTER_CENTER,
@@ -694,7 +715,20 @@ impl App {
                                             self.tabs.insert(m.to, tab);
                                         }
                                     }
-                                    self.drag = None;
+                                    // The terminal receives off-strip drops after the panels
+                                    // have established their exact bounds for this frame.
+                                    if self.file_view
+                                        || action.is_some()
+                                        || !ui.input(|i| {
+                                            i.focused
+                                                && i.pointer.primary_released()
+                                                && i.pointer
+                                                    .interact_pos()
+                                                    .is_some_and(|p| p.y >= area.bottom())
+                                        })
+                                    {
+                                        self.drag = None;
+                                    }
                                 }
                             });
                         });
@@ -762,21 +796,9 @@ impl App {
             });
         }
         let area = ui.available_rect_before_wrap();
-        let Some(i) = self.current() else { return };
-        if let Some(j) = self
-            .tabs
-            .iter()
-            .position(|x| Some(&x.id) == self.split.as_ref())
-        {
-            let (left, right) = if i < j { (i, j) } else { (j, i) };
-            let (a, b) = area.split_left_right_at_fraction(0.5);
-            self.draw(ui, left, a, enabled);
-            self.draw(ui, right, b, enabled)
-        } else {
-            self.draw(ui, i, area, enabled)
-        }
+        self.draw_layout(ui, area, enabled);
     }
-    fn draw(&mut self, ui: &mut Ui, index: usize, area: Rect, enabled: bool) {
+    fn draw(&mut self, ui: &mut Ui, index: usize, area: Rect, enabled: bool, number: usize) {
         let size = self.font as f32;
         let font = FontId::monospace(size);
         // egui rounds each glyph advance to physical pixels in a text run.
@@ -794,8 +816,32 @@ impl App {
             (inner.height() / h).clamp(2., 600.) as u16,
         );
         let id = self.tabs[index].id.clone();
+        let mut body = area;
+        let top = area.with_max_y((area.top() + 27.).min(area.bottom()));
+        if self.split.is_some() {
+            body = area.with_min_y(top.bottom());
+            let title = ui
+                .interact(
+                    top,
+                    e::Id::new(("pane-title", &id)),
+                    Sense::click_and_drag(),
+                )
+                .on_hover_cursor(e::CursorIcon::Grab);
+            if enabled
+                && title.is_pointer_button_down_on()
+                && ui.input(|i| i.pointer.primary_pressed())
+            {
+                self.drag = Some(TabDrag {
+                    id: id.clone(),
+                    origin: ui
+                        .input(|i| i.pointer.press_origin())
+                        .unwrap_or(top.center()),
+                    grab_x: None,
+                });
+            }
+        }
         let r = ui.interact(
-            area,
+            body,
             e::Id::new(("terminal", &id)),
             e::Sense::click_and_drag(),
         );
@@ -815,9 +861,39 @@ impl App {
             let title = if session.is_null() {
                 tab.name.clone()
             } else {
-                format!("{}@{}", t(&session["username"]), t(&session["host"]))
+                format!(
+                    "{}   ·   {}@{}",
+                    tab.name,
+                    t(&session["username"]),
+                    t(&session["host"])
+                )
             };
-            let top = area.with_max_y(area.top() + 27.);
+            let split = self.split.is_some();
+            if split {
+                let badge = top.left_center() + vec2(18., 0.);
+                let base = if active {
+                    Color::from_rgb(32, 53, 84)
+                } else {
+                    Color::from_rgb(33, 39, 47)
+                };
+                p.rect_filled(top, 0., base);
+                p.rect_filled(
+                    Rect::from_center_size(badge, vec2(20., 18.)),
+                    5.,
+                    if active {
+                        BLUE
+                    } else {
+                        Color::from_rgb(64, 75, 90)
+                    },
+                );
+                p.text(
+                    badge,
+                    e::Align2::CENTER_CENTER,
+                    number,
+                    FontId::monospace(11.5),
+                    Color::WHITE,
+                );
+            }
             p.hline(
                 top.x_range(),
                 top.bottom(),
@@ -838,13 +914,19 @@ impl App {
                 FontId::proportional(12.),
                 muted,
             );
-            p.with_clip_rect(top.with_max_x(top.right() - 85.)).text(
-                top.left_center() + vec2(10., 0.),
-                e::Align2::LEFT_CENTER,
-                title,
-                FontId::monospace(12.),
-                muted,
-            );
+            let trailing = if tab.cancelled { 85. } else { 51. };
+            p.with_clip_rect(top.with_max_x(top.right() - trailing))
+                .text(
+                    top.left_center() + vec2(if split { 36. } else { 10. }, 0.),
+                    e::Align2::LEFT_CENTER,
+                    title,
+                    FontId::proportional(12.5),
+                    if active {
+                        Color::WHITE
+                    } else {
+                        Color::from_gray(205)
+                    },
+                );
         }
         if self.split.is_some() {
             p.rect_stroke(
@@ -903,8 +985,7 @@ impl App {
         let mut zoom = 0;
         let tab = &mut self.tabs[index];
         if tab.parser.screen().size() != (rows, cols) {
-            tab.clear_selection();
-            tab.parser.screen_mut().set_size(rows, cols);
+            tab.resize(rows, cols);
             self.io
                 .send(json!({"op":"resize","tab":id,"rows":rows,"cols":cols}));
         }
@@ -1008,6 +1089,15 @@ impl App {
                 }
             }
         }
+        // Wheel reports belong to the terminal under the pointer, even when a
+        // different pane has keyboard focus (or broadcast input is enabled).
+        if !input.is_empty() {
+            if tab.status == "已连接" {
+                self.io
+                    .send(json!({"op":"input","tab":tab.id,"data":input}));
+            }
+            input.clear();
+        }
         if enabled
             && tab.anchor.is_some()
             && (r.dragged_by(primary)
@@ -1053,7 +1143,10 @@ impl App {
             }
         }
         let s = tab.parser.screen();
-        let accepts_keys = enabled && active && !ui.ctx().wants_keyboard_input();
+        let accepts_keys = enabled
+            && active
+            && !ui.ctx().wants_keyboard_input()
+            && !e::Popup::is_any_open(ui.ctx());
         if accepts_keys {
             ui.input(|i| {
                 if i.events.contains(&Event::Copy) {
@@ -1229,7 +1322,7 @@ mod tests {
         fn pick(&mut self, _: &str) {}
         fn save(&mut self, _: V) {}
     }
-    fn fixture() -> (App, Context) {
+    pub(super) fn fixture() -> (App, Context) {
         let ctx = Context::default();
         let cc = eframe::CreationContext::_new_kittest(ctx.clone());
         let mut app = App::new(&cc, Box::new(NoIo), false);
@@ -1255,7 +1348,7 @@ mod tests {
             e::CentralPanel::default().show(ctx, |ui| app.terminal(ui, true));
         })
     }
-    fn button(x: f32, y: f32, pressed: bool) -> Event {
+    pub(super) fn button(x: f32, y: f32, pressed: bool) -> Event {
         Event::PointerButton {
             pos: e::pos2(x, y),
             button: e::PointerButton::Primary,
@@ -1853,3 +1946,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod docking_tests;

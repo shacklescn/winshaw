@@ -277,7 +277,7 @@ fn docker(args: &[&str], password: Option<&str>) -> Result<String> {
 #[tokio::test]
 #[ignore = "requires Chrome and a built web/dist"]
 async fn session_form() -> Result<()> {
-    tokio::time::timeout(Duration::from_secs(100), smoke()).await?
+    tokio::time::timeout(Duration::from_secs(125), smoke()).await?
 }
 async fn smoke() -> Result<()> {
     let tmp = tempfile::tempdir()?;
@@ -439,6 +439,9 @@ async fn smoke() -> Result<()> {
     .await?;
     sleep(Duration::from_millis(350)).await;
     b.capture("home").await?;
+    b.click(79, 287).await?;
+    b.capture("folded-groups").await?;
+    b.click(86, 324).await?;
     if env::var_os("WINSHAW_TEST_IMAGES").is_some() {
         b.menus("light").await?;
     }
@@ -712,6 +715,86 @@ async fn smoke() -> Result<()> {
     b.capture("tab-copy").await?;
     b.context_menu(458, 119, "tab-menu-multiple").await?;
     b.key("Escape", 27).await?;
+    // Track each PTY through repeated drops. A focus error, duplicate session
+    // or reconnect changes the sequence observed by the shells.
+    for (n, x) in [314, 455, 556, 699, 842, 985].into_iter().enumerate() {
+        b.click(x, 119).await?;
+        b.click(479, 212).await?;
+        b.call(
+            "Input.insertText",
+            json!({"text":format!("pane={}; PS1='$ '; printf '\\033[2J\\033[H'",n+1)}),
+        )
+        .await?;
+        b.key("Enter", 13).await?;
+    }
+    b.capture("six-tabs").await?;
+    for (from, x, y, name) in [
+        (310, 1250, 425, "right"),
+        (453, 500, 695, "below-left"),
+        (596, 1035, 695, "below-right"),
+        (739, 264, 280, "top-left"),
+        (882, 264, 590, "bottom-left"),
+    ] {
+        b.drag(from, 119, x, y, false, &format!("preview-{name}"))
+            .await?;
+        b.capture(&format!("split-{name}")).await?;
+    }
+    for (x, y) in [
+        (368, 240),
+        (627, 240),
+        (990, 240),
+        (368, 580),
+        (627, 580),
+        (990, 580),
+    ] {
+        b.click(x, y).await?;
+        b.call(
+            "Input.insertText",
+            json!({"text":"echo $pane>>panes;stty size"}),
+        )
+        .await?;
+        b.key("Enter", 13).await?;
+    }
+    b.capture("six-panes").await?;
+    let read_proof = || -> Result<String> {
+        if let Some(c) = &container {
+            docker(&["exec", &c.0, "cat", "/data/workspace/panes"], None)
+        } else {
+            Ok(fs::read_to_string(tmp.path().join("work/panes"))?)
+        }
+    };
+    assert_eq!(read_proof()?.trim(), "4\n6\n1\n5\n2\n3");
+    b.click(203, 74).await?;
+    b.capture("arrange-menu").await?;
+    b.click(255, 219).await?;
+    // Recheck identities in the 3x2 grid, then confirm that the last focused
+    // shell occupies the entire workspace once we merge all groups.
+    for y in [250, 560] {
+        for x in [380, 750, 1100] {
+            b.click(x, y).await?;
+            b.call(
+                "Input.insertText",
+                json!({"text":"echo $pane >> panes; tty"}),
+            )
+            .await?;
+            b.key("Enter", 13).await?;
+        }
+    }
+    b.capture("tile-six").await?;
+    b.click(203, 74).await?;
+    b.click(255, 310).await?;
+    b.click(350, 240).await?;
+    b.call("Input.insertText", json!({"text":"echo $pane >> panes"}))
+        .await?;
+    b.key("Enter", 13).await?;
+    b.capture("merged").await?;
+    assert_eq!(
+        read_proof()?.trim(),
+        "4\n6\n1\n5\n2\n3\n1\n2\n3\n4\n5\n6\n6"
+    );
+    for x in [1090, 947, 804, 661] {
+        b.click(x, 119).await?;
+    }
     b.click(518, 119).await?;
     b.click(473, 212).await?;
     // Only the shell completing the filename and retaining focus for Enter can pass.

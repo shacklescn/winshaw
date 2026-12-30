@@ -1,8 +1,8 @@
-# winshaw Web · 0.5.9
+# winshaw Web · 0.5.10
 
-[Docker Hub](https://hub.docker.com/r/qinwenxiang/winshaw/tags) 的 `qinwenxiang/winshaw:0.5.9` 同时支持 linux/amd64 和 linux/arm64。请在含有本版本 `docker-compose.yml` 的目录中运行命令。升级前请先核对原容器的挂载和密钥配置。
+[Docker Hub](https://hub.docker.com/r/qinwenxiang/winshaw/tags) 的 `qinwenxiang/winshaw:0.5.10` 同时支持 linux/amd64 和 linux/arm64。请在含有本版本 `docker-compose.yml` 的目录中运行命令。升级前请先核对原容器的挂载和密钥配置。
 
-从 0.5.0 至 0.5.8 升级时，沿用原来的 Compose 项目名、数据卷和环境变量。如果设置了 `WINSHAW_IMAGE`，请将其更新为 `qinwenxiang/winshaw:0.5.9`，避免仍拉取旧镜像。
+从 0.5.0 至 0.5.9 升级时，沿用原来的 Compose 项目名、数据卷和环境变量。如果设置了 `WINSHAW_IMAGE`，请将其更新为 `qinwenxiang/winshaw:0.5.10`，避免仍拉取旧镜像。
 
 ## 启动
 
@@ -25,7 +25,7 @@ curl -f http://127.0.0.1:3000/healthz
 | `WINSHAW_SECRET_KEY` | 可选的持久化加密密钥材料，独立于登录密码。配置后保持不变 |
 | `WINSHAW_DATA_VOLUME` | 挂载到 `/data` 的卷全名。默认沿用 0.4.7 的 `<项目名>_winshaw-data` |
 | `WINSHAW_VOLUME_EXTERNAL` | 指定已有外部卷时设置为 `true`，卷不存在时会停止启动 |
-| `WINSHAW_IMAGE` | 默认 `qinwenxiang/winshaw:0.5.9`，离线包使用 `winshaw-web:0.5.9` |
+| `WINSHAW_IMAGE` | 默认 `qinwenxiang/winshaw:0.5.10`，离线包使用 `winshaw-web:0.5.10` |
 | `/data/workspace` | 文件面板左栏的默认位置。容器进程以 UID 10001 运行 |
 
 未配置 `WINSHAW_SECRET_KEY` 时会按需生成 `/data/.master.key`。使用环境变量提供密钥时，程序采用 scrypt 派生主密钥。不要在更新时改变密钥来源或丢失原始值，否则原有凭据无法解密。应限制对整个数据卷的访问。
@@ -68,10 +68,10 @@ docker inspect winshaw-web --format '{{range .Mounts}}{{if eq .Destination "/dat
 
 ## 离线安装
 
-从 [0.5.9 发布页](https://github.com/shacklescn/winshaw/releases/tag/v0.5.9) 下载离线包并核对 `SHA256SUMS`。仅支持单架构导入的 x86_64 主机使用 `winshaw-web-0.5.9-linux-amd64.tar.gz`。先配置工作区密码和数据卷，在 `.env` 中设置 `WINSHAW_IMAGE=winshaw-web:0.5.9`，再运行以下命令。
+从 [0.5.10 发布页](https://github.com/shacklescn/winshaw/releases/tag/v0.5.10) 下载离线包并核对 `SHA256SUMS`。仅支持单架构导入的 x86_64 主机使用 `winshaw-web-0.5.10-linux-amd64.tar.gz`。先配置工作区密码和数据卷，在 `.env` 中设置 `WINSHAW_IMAGE=winshaw-web:0.5.10`，再运行以下命令。
 
 ```sh
-docker load -i winshaw-web-0.5.9-linux-amd64-arm64.tar.gz
+docker load -i winshaw-web-0.5.10-linux-amd64-arm64.tar.gz
 docker compose up -d --no-build --pull never
 ```
 
@@ -79,11 +79,11 @@ docker compose up -d --no-build --pull never
 
 ```sh
 docker buildx build --platform linux/amd64,linux/arm64 --provenance=false \
-  --load -t winshaw-web:0.5.9 .
-docker image ls --tree winshaw-web:0.5.9
+  --load -t winshaw-web:0.5.10 .
+docker image ls --tree winshaw-web:0.5.10
 ```
 
-生成离线包时，在 Rust 项目中运行以下命令。它会从本地 `winshaw-web:0.5.9` 导出双架构包及 AMD64 单架构包，写入主项目的 `releases/` 并更新 `SHA256SUMS`。
+生成离线包时，在 Rust 项目中运行以下命令。它会从本地 `winshaw-web:0.5.10` 导出双架构包及 AMD64 单架构包，写入主项目的 `releases/` 并更新 `SHA256SUMS`。
 
 ```sh
 cargo run --locked -p xtask -- docker
@@ -91,4 +91,4 @@ out="$(cargo run -q --locked -p xtask -- release-dir)"
 (cd "$out" && shasum -a 256 -c SHA256SUMS)
 ```
 
-需要支持多架构镜像的本地镜像存储以及可执行目标架构的构建器。只需当前架构时，使用 `WINSHAW_IMAGE=winshaw-web:0.5.9 docker compose up -d --build` 即可。
+需要支持多架构镜像的本地镜像存储以及可执行目标架构的构建器。只需当前架构时，使用 `WINSHAW_IMAGE=winshaw-web:0.5.10 docker compose up -d --build` 即可。

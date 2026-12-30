@@ -351,7 +351,17 @@ impl App {
             "关闭当前标签"=>self.close(&self.active.clone()),
             "搜索会话"=>{self.sidebar=true;self.focus=false;self.search_focus=true}
             "搜索终端"=>{self.find = !self.find;self.term_search.focus=self.find;self.file_view=false}
-            "会话管理器"=>{self.sidebar = !self.sidebar||self.focus;self.focus=false}
+            "会话管理器"=>{
+                if self.sidebar && !self.focus {
+                    self.sidebar=false;
+                    self.expanded=false;
+                    self.expanded_groups.clear();
+                    self.search.clear();
+                } else {
+                    self.sidebar=true;
+                }
+                self.focus=false
+            }
             "终端"=>self.file_view=false,
             "文件管理"=>{self.file_view=true;self.focus=false;self.refresh_all()}
             "切换主题"=>self.send(json!({"op":"saveSettings","input":{"theme":if self.state()["settings"]["theme"]=="dark"{"light"}else{"dark"}}})),
@@ -360,8 +370,7 @@ impl App {
             "最大化 / 还原"=>{self.focus = !self.focus;self.file_view=false}
             "SSH Key 管理"=>self.open("SSH 密钥",json!({})),
             "AI 助手"=>self.toggle_assistant(),
-            "双终端分屏"=>if self.split.is_some(){self.split=None}else if let Some(other)=self.tabs.iter().find(|x|x.id!=self.active){self.split=Some(other.id.clone())},
-            "结束分屏"=>self.split=None,
+            "双终端分屏"|"结束分屏"|"左右排列"|"上下排列"|"平铺所有标签"|"合并所有标签组"=>self.arrange(name),
             "广播输入"=>self.broadcast = !self.broadcast,
             "组合输入"=>{self.file_view=false;self.multiline = !self.multiline}
             "命令片段"=>self.open("快捷命令",json!({"items":self.state()["snippets"]})),
@@ -648,7 +657,11 @@ impl App {
                     ),
                     (
                         ic::COLUMNS,
-                        "双终端分屏",
+                        if self.split.is_some() {
+                            "结束分屏"
+                        } else {
+                            "双终端分屏"
+                        },
                         self.split.is_some(),
                         self.tabs.len() > 1,
                     ),
@@ -698,7 +711,11 @@ impl App {
                         ui,
                         xy(o, end, 7., 30., 30.),
                         icon,
-                        name,
+                        match name {
+                            "双终端分屏" => "双终端分屏 · 将标签拖到终端边缘可继续分屏",
+                            "结束分屏" => "合并所有标签组，保留已打开的会话",
+                            _ => name,
+                        },
                         if !enabled {
                             Muted
                         } else if active {
@@ -769,7 +786,7 @@ impl App {
                 )
                 .clicked()
                 {
-                    self.sidebar = false
+                    self.action("会话管理器")
                 }
                 let search = xy(o, 12., 46., w - 24., 34.);
                 depth::well(ui, search, ui.visuals().extreme_bg_color, edge(ui));
@@ -865,7 +882,9 @@ impl App {
                                 sessions
                                     .sort_by_key(|v| std::cmp::Reverse(v["lastConnected"].as_u64()))
                             }
-                            let q = self.search.to_lowercase();
+                            let q = self.search.trim().to_lowercase();
+                            // Reveal matches without changing the user's manual tree state.
+                            let expanded = self.expanded || !q.is_empty();
                             sessions.retain(|s| {
                                 (self.filter != 1 || s["favorite"] == true)
                                     && (self.filter != 2 || s["lastConnected"].is_number())
@@ -880,7 +899,7 @@ impl App {
                             );
                             let root_open = self.group_menu(&root, Some(""));
                             menu::folder_row(ui, &root, row, root_open, true);
-                            let arrow = if self.expanded {
+                            let arrow = if expanded {
                                 ic::CARET_DOWN
                             } else {
                                 ic::CARET_RIGHT
@@ -893,7 +912,7 @@ impl App {
                                 12.,
                                 dim,
                             );
-                            menu::folder(ui, row.left_center() + vec2(35., 0.), self.expanded);
+                            menu::folder(ui, row.left_center() + vec2(35., 0.), expanded);
                             title_text(
                                 ui,
                                 xy(row.min, 49., 0., row.width() - 52., row.height()),
@@ -901,10 +920,10 @@ impl App {
                                 14.,
                                 label,
                             );
-                            if root.clicked() {
+                            if root.clicked() && q.is_empty() {
                                 self.expanded = !self.expanded
                             }
-                            if self.expanded {
+                            if expanded {
                                 for gr in groups.iter().chain(std::iter::once(&V::Null)) {
                                     let g = t(gr);
                                     let items: Vec<_> =
@@ -914,7 +933,9 @@ impl App {
                                     {
                                         continue;
                                     }
-                                    let folded = self.collapsed.contains(g) && q.is_empty();
+                                    let folded = !g.is_empty()
+                                        && q.is_empty()
+                                        && !self.expanded_groups.contains(g);
                                     if !g.is_empty() {
                                         let (r, resp) = ui.allocate_exact_size(
                                             vec2(ui.available_width(), 38.),
@@ -957,8 +978,11 @@ impl App {
                                             11.5,
                                             dim,
                                         );
-                                        if resp.clicked() && !self.collapsed.remove(g) {
-                                            self.collapsed.insert(g.into());
+                                        if resp.clicked()
+                                            && q.is_empty()
+                                            && !self.expanded_groups.remove(g)
+                                        {
+                                            self.expanded_groups.insert(g.into());
                                         }
                                         if !open {
                                             resp.on_hover_text(g);
@@ -990,7 +1014,7 @@ impl App {
                                 Sense::click(),
                             );
                             self.group_menu(&resp, None);
-                            if self.expanded && sessions.is_empty() && blank.height() > 128. {
+                            if expanded && sessions.is_empty() && blank.height() > 128. {
                                 let pt = blank.center_top() + vec2(0., 42.);
                                 text(ui, pt, Align2::CENTER_CENTER, ic::FOLDER_OPEN, 24., dim);
                                 text(

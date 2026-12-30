@@ -69,13 +69,20 @@ fn label(out: &FullOutput, name: &str) -> Option<Pos2> {
 fn group_actions_stay_next_to_the_selected_folder() {
     for title in ["新建会话", "重命名分组", "移除分组，保留会话"] {
         let (mut app, ctx) = fixture();
-        let position = label(&frame(&mut app, &ctx, vec![]), "生产").unwrap();
+        let initial = frame(&mut app, &ctx, vec![]);
+        let open = click(
+            &mut app,
+            &ctx,
+            label(&initial, "所有会话").unwrap(),
+            Primary,
+        );
+        let position = label(&open, "生产").unwrap();
         let out = click(&mut app, &ctx, position, Secondary);
         let target = label(&out, title).unwrap();
         assert!(target.x > 240., "menu covered the folder at {target:?}");
         click(&mut app, &ctx, target, Primary);
         assert!(!e::Popup::is_any_open(&ctx));
-        assert!(app.collapsed.is_empty());
+        assert!(app.expanded_groups.is_empty());
         match title {
             "新建会话" => assert_eq!(app.form["group"], "生产"),
             "重命名分组" => assert_eq!(app.form["name"], "生产"),
@@ -97,7 +104,7 @@ fn root_and_blank_area_only_offer_creation() {
         assert!(label(&out, "移除分组，保留会话").is_none());
         click(&mut app, &ctx, label(&out, "新建分组").unwrap(), Primary);
         assert_eq!(app.dialog, "新建分组");
-        assert!(app.expanded);
+        assert!(!app.expanded);
     }
 }
 
@@ -151,4 +158,60 @@ fn file_menu_shortcut_and_label_open_the_same_action() {
         assert_eq!(app.form["group"], "");
         app.dismiss();
     }
+}
+
+#[test]
+fn tools_menu_names_the_action_that_merges_a_tiled_layout() {
+    let (mut app, ctx) = fixture();
+    for _ in 0..3 {
+        app.connect(&V::Null, None);
+    }
+    app.action("平铺所有标签");
+    assert!(app.split.is_some());
+    let tools = click(&mut app, &ctx, e::pos2(161., 74.), Primary);
+    let end = label(&tools, "结束分屏").expect("the split action must describe the current layout");
+    click(&mut app, &ctx, end, Primary);
+    assert!(app.split.is_none());
+    assert_eq!(app.tabs.len(), 3);
+}
+
+#[test]
+fn session_tree_starts_collapsed_and_search_only_opens_matches_temporarily() {
+    let (mut app, ctx) = fixture();
+    app.data["state"]["sessions"] = json!([
+        {"id":"dev","name":"alpha","group":"开发测试","host":"dev.test","username":"dev"},
+        {"id":"prod","name":"beta","group":"生产","host":"prod.test","username":"ops"},
+        {"id":"other","name":"root-entry","group":"","host":"local.test","username":"dev"}
+    ]);
+    let initial = frame(&mut app, &ctx, vec![]);
+    assert!(label(&initial, "开发测试").is_none());
+    assert!(label(&initial, "root-entry").is_none());
+    app.search = "PROD.TEST".into();
+    let found = frame(&mut app, &ctx, vec![]);
+    assert!(label(&found, "beta").is_some());
+    assert!(label(&found, "alpha").is_none());
+    app.search.clear();
+    let root = frame(&mut app, &ctx, vec![]);
+    assert!(label(&root, "生产").is_none());
+    let open = click(&mut app, &ctx, label(&root, "所有会话").unwrap(), Primary);
+    assert!(label(&open, "root-entry").is_some());
+    assert!(label(&open, "alpha").is_none() && label(&open, "beta").is_none());
+    let dev = click(&mut app, &ctx, label(&open, "开发测试").unwrap(), Primary);
+    assert!(label(&dev, "alpha").is_some());
+    app.search = "beta".into();
+    frame(&mut app, &ctx, vec![]);
+    app.search.clear();
+    let restored = frame(&mut app, &ctx, vec![]);
+    assert!(label(&restored, "alpha").is_some() && label(&restored, "beta").is_none());
+    app.action("会话管理器");
+    app.action("会话管理器");
+    let reopened = frame(&mut app, &ctx, vec![]);
+    assert!(label(&reopened, "开发测试").is_none());
+    let groups = click(
+        &mut app,
+        &ctx,
+        label(&reopened, "所有会话").unwrap(),
+        Primary,
+    );
+    assert!(label(&groups, "开发测试").is_some() && label(&groups, "alpha").is_none());
 }
