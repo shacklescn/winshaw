@@ -75,6 +75,8 @@ pub(super) fn checksums(dir: &Path) -> Result<()> {
     for name in [
         format!("winshaw-{VERSION}-arm64.dmg"),
         format!("winshaw-{VERSION}-x86_64.dmg"),
+        format!("winshaw-{VERSION}-arm64.dmg.sig"),
+        format!("winshaw-{VERSION}-x86_64.dmg.sig"),
         format!("winshaw-web-{VERSION}-linux-amd64-arm64.tar.gz"),
         format!("winshaw-web-{VERSION}-linux-amd64.tar.gz"),
     ] {
@@ -164,4 +166,17 @@ mod tests {
         assert!(directory(root.path()).is_err());
         Ok(())
     }
+}
+
+#[cfg(test)]
+#[test]
+fn signed_dmg_and_signature_are_listed_together() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let dmg = format!("winshaw-{VERSION}-arm64.dmg");
+    fs::write(dir.path().join(&dmg), b"package")?;
+    fs::write(dir.path().join(format!("{dmg}.sig")), [0; 64])?;
+    checksums(dir.path())?;
+    let sums = fs::read_to_string(dir.path().join("SHA256SUMS"))?;
+    assert!(sums.contains(&format!("  {dmg}.sig\n")));
+    Ok(())
 }

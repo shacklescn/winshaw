@@ -340,6 +340,8 @@ impl App {
     }
     pub(super) fn action(&mut self, name: &str) {
         match name{
+            #[cfg(target_os="macos")]
+            "检查更新…"=>self.show_update(),
             "新建会话"|"添加连接"=>self.create(""),
             "新建本地终端"=>self.connect(&V::Null,None),
             "导入会话"=>self.open(name,json!({"format":"json"})),
@@ -1412,6 +1414,8 @@ impl App {
             .show(ctx, |ui| {
                 let r = bar(ui, 27.);
                 depth::bar_surface(ui, r, false);
+                #[cfg(target_os = "macos")]
+                self.update_badge(ui, r);
                 let dim = muted(ui);
                 let current = self.current().map(|i| &self.tabs[i]);
                 let status = current.map(|tab| tab.status).unwrap_or("未连接");

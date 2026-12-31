@@ -34,6 +34,9 @@ futures-util="0.3"
 rzsz="0.1.8"
 [target.'cfg(target_os="macos")'.dependencies]
 security-framework="3"
+ring="0.17"
+semver="1"
+libc="0.2"
 # Read only the previous Mac app’s safeStorage format during upgrade.
 aes={version="0.8",features=["zeroize"]}
 cbc={version="0.1",features=["zeroize"]}

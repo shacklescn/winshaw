@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+mod update;
 use anyhow::Result;
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use serde_json::{json, Value as V};
@@ -8,12 +10,32 @@ struct Link {
     tx: mpsc::Sender<V>,
     rx: mpsc::Receiver<V>,
     local: VecDeque<V>,
+    #[cfg(target_os = "macos")]
+    updater: update::Updater,
+    #[cfg(target_os = "macos")]
+    started: bool,
 }
 impl winshaw_ui::Transport for Link {
     fn poll(&mut self) -> Option<V> {
+        #[cfg(target_os = "macos")]
+        {
+            if !self.started {
+                self.started = true;
+                update::notify_parent();
+            }
+            if let Some(msg) = self.updater.poll() {
+                return Some(msg);
+            }
+        }
         self.local.pop_front().or_else(|| self.rx.try_recv().ok())
     }
     fn send(&mut self, v: V) {
+        #[cfg(target_os = "macos")]
+        if v["op"] == "macUpdate" {
+            self.updater
+                .command(v["action"].as_str().unwrap_or_default());
+            return;
+        }
         if self.tx.try_send(v).is_err() {
             self.local
                 .push_back(json!({"event":"error","message":"工作区繁忙，请重试"}))
@@ -88,6 +110,10 @@ fn main() -> Result<()> {
         tx,
         rx,
         local: VecDeque::new(),
+        #[cfg(target_os = "macos")]
+        updater: Default::default(),
+        #[cfg(target_os = "macos")]
+        started: false,
     };
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../build/icon.png"))?;
     let viewport = eframe::egui::ViewportBuilder::default()

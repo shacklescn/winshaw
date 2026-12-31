@@ -6161,7 +6161,7 @@ dependencies = [
 
 [[package]]
 name = "winshaw"
-version = "0.5.11"
+version = "0.5.12"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm 0.10.3",
@@ -6173,17 +6173,20 @@ dependencies = [
  "eframe",
  "futures-util",
  "hex",
+ "libc",
  "pbkdf2 0.12.2",
  "portable-pty",
  "rand 0.10.5",
  "rand 0.8.8",
  "reqwest",
  "rfd",
+ "ring",
  "russh",
  "russh-sftp",
  "rzsz",
  "scrypt 0.11.0",
  "security-framework",
+ "semver",
  "serde_json",
  "sha1 0.10.7",
  "sha2 0.10.9",
@@ -6201,7 +6204,7 @@ dependencies = [
 
 [[package]]
 name = "winshaw-core"
-version = "0.5.11"
+version = "0.5.12"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -6213,7 +6216,7 @@ dependencies = [
 
 [[package]]
 name = "winshaw-ui"
-version = "0.5.11"
+version = "0.5.12"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -6319,12 +6322,15 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.5.11"
+version = "0.5.12"
 dependencies = [
  "anyhow",
  "flate2",
+ "hex",
+ "ring",
  "sha2 0.10.9",
  "tempfile",
+ "zeroize",
 ]
 
 [[package]]

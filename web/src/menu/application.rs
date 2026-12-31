@@ -75,7 +75,14 @@ const MENUS: [(&str, &[Command]); 7] = [
             cmd("传输队列", ic::LIST_CHECKS),
         ],
     ),
-    ("帮助", &[cmd("关于 winshaw 与快捷键", ic::INFO)]),
+    (
+        "帮助",
+        &[
+            cmd("关于 winshaw 与快捷键", ic::INFO),
+            #[cfg(target_os = "macos")]
+            cmd("检查更新…", ic::ARROWS_CLOCKWISE),
+        ],
+    ),
 ];
 
 impl App {
@@ -167,6 +174,7 @@ impl App {
             let entries: Vec<_> = MENUS[n]
                 .1
                 .iter()
+                .filter(|entry| !self.web || entry.action != "检查更新…")
                 .map(|entry| {
                     if entry.action == "双终端分屏" && self.split.is_some() {
                         cmd("结束分屏", ic::CORNERS_IN).group()

@@ -14,6 +14,8 @@ mod dialogs;
 mod files;
 mod menu;
 mod terminal;
+#[cfg(target_os = "macos")]
+mod update;
 use files::Pane;
 use terminal::Tab;
 include!(concat!(env!("OUT_DIR"), "/systems.rs"));
@@ -144,6 +146,8 @@ fn apply_theme(ctx: &Context, dark: bool) {
 pub struct App {
     io: Box<dyn Transport>,
     web: bool,
+    #[cfg(target_os = "macos")]
+    updates: update::Updates,
     login: bool,
     focus_login: bool,
     password: String,
@@ -226,6 +230,8 @@ impl App {
         Self {
             io,
             web,
+            #[cfg(target_os = "macos")]
+            updates: Default::default(),
             login: false,
             focus_login: false,
             password: String::new(),
@@ -291,6 +297,8 @@ impl App {
     }
     fn handle(&mut self, v: V, ctx: &Context) {
         match t(&v["event"]) {
+            #[cfg(target_os = "macos")]
+            "macUpdate" => self.update_event(&v, ctx),
             "login" => {
                 self.login = true;
                 self.focus_login = true;
@@ -451,6 +459,13 @@ impl App {
         self.alert.clear()
     }
     fn dismiss(&mut self) {
+        #[cfg(target_os = "macos")]
+        if self.dialog == "软件更新" {
+            if self.updates.phase == "installing" {
+                return;
+            }
+            self.cancel_update()
+        }
         self.reset_ai_test();
         self.save_connect = false;
         self.dialog.clear();
@@ -778,6 +793,8 @@ impl eframe::App for App {
             self.login_screen(ctx);
             return;
         }
+        #[cfg(target_os = "macos")]
+        self.update_tick(ctx);
         self.shortcuts(ctx);
         self.top(ctx);
         self.statusbar(ctx);
@@ -804,3 +821,6 @@ impl eframe::App for App {
         self.dialogs(ctx)
     }
 }
+
+#[cfg(all(test, target_os = "macos"))]
+mod update_tests;

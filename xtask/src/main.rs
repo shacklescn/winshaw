@@ -24,6 +24,8 @@ fn web(release: bool) -> Result<()> {
 }
 #[cfg(target_os = "macos")]
 mod dmg;
+#[cfg(target_os = "macos")]
+mod signing;
 
 #[cfg(target_os = "macos")]
 fn bundle(dir: &Path) -> Result<()> {
@@ -84,11 +86,14 @@ fn bundle(dir: &Path) -> Result<()> {
         .args(["--verify", "--strict"])
         .arg(&bundle))?;
     let dmg = dir.join(format!("winshaw-{version}-{arch}.dmg"));
-    dmg::create(&bundle, &dmg)
+    dmg::create(&bundle, &dmg)?;
+    signing::sign(&dmg)
 }
 fn main() -> Result<()> {
     env::set_current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())?;
     match env::args().nth(1).as_deref() {
+        #[cfg(target_os = "macos")]
+        Some("init-update-key") => signing::init(),
         Some("web") => web(true),
         Some("web-dev") => web(false),
         #[cfg(target_os = "macos")]

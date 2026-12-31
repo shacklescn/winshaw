@@ -538,7 +538,7 @@ impl App {
                 });
             if !matches!(
                 name.as_str(),
-                "SSH 密钥" | "主机指纹" | "关于 winshaw 与快捷键"
+                "SSH 密钥" | "主机指纹" | "关于 winshaw 与快捷键" | "软件更新"
             ) {
                 let (foot, _) = ui.allocate_exact_size(vec2(width, 60.), e::Sense::hover());
                 footer(ui, foot);
@@ -617,6 +617,8 @@ impl App {
     fn body(&mut self, ui: &mut Ui, name: &str) {
         match name {
             "新建会话" | "编辑会话" => self.session_form(ui),
+            #[cfg(target_os = "macos")]
+            "软件更新" => self.update_content(ui),
             "关于 winshaw 与快捷键" => {
                 ui.heading("winshaw");
                 ui.label(format!(
