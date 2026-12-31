@@ -154,6 +154,7 @@ pub struct App {
     serial: u64,
     drag: Option<terminal::TabDrag>,
     split: Option<terminal::Layout>,
+    split_history: VecDeque<terminal::SplitStep>,
     previous: String,
     broadcast: bool,
     sidebar: bool,
@@ -235,6 +236,7 @@ impl App {
             serial: 0,
             drag: None,
             split: None,
+            split_history: VecDeque::new(),
             previous: String::new(),
             broadcast: false,
             sidebar: true,
@@ -479,6 +481,7 @@ impl App {
         self.connect_once(s, duplicate, V::Null)
     }
     fn connect_once(&mut self, s: &V, duplicate: Option<String>, once: V) {
+        self.split_history.clear();
         self.serial += 1;
         let id = self.serial.to_string();
         let name = if s.is_null() {
@@ -507,6 +510,7 @@ impl App {
             self.send(json!({"op":"disconnect","tab":id}));
             self.forget_assistant(id);
             self.tabs.remove(i);
+            self.split_history.clear();
             self.drag = None;
             let in_group = self.split.as_mut().and_then(|layout| layout.remove(id));
             self.split = self.split.take().and_then(terminal::Layout::into_split);

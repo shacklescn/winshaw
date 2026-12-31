@@ -1,6 +1,31 @@
 //! A leaf owns an MRU stack of tab IDs. PTYs and parsers stay in App::tabs.
 use super::*;
 
+// Keep only the layout, never a copy of the shell, parser or terminal output.
+// Opening or closing tabs invalidates snapshots, as their IDs must remain live.
+pub(crate) struct SplitStep {
+    layout: Option<Layout>,
+    moved: String,
+    active: String,
+    previous: String,
+}
+
+pub(super) enum Return {
+    Undo,
+    Fold(String),
+    All,
+}
+
+impl Return {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Undo => "还原上次分屏",
+            Self::Fold(_) => "收起此分区",
+            Self::All => "合并所有分屏",
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum Axis {
     X,
@@ -127,6 +152,24 @@ impl Layout {
 
     pub(crate) fn into_split(self) -> Option<Self> {
         matches!(self, Self::Split { .. }).then_some(self)
+    }
+
+    // A title represents the whole group. Returning a tab, by contrast,
+    // must not move the other tabs stacked behind it.
+    fn merge_group(mut self, id: &str, target: Option<&str>) -> Option<Self> {
+        let Self::Group(ids) = self.find(id)? else {
+            return None;
+        };
+        let ids = ids.clone();
+        let mut sibling = String::new();
+        for key in &ids {
+            sibling = self.remove(key)?;
+        }
+        let Self::Group(dest) = self.find(target.unwrap_or(&sibling))? else {
+            return None;
+        };
+        dest.extend(ids);
+        Some(self)
     }
 
     fn dock(mut self, id: &str, target: &str, zone: DropZone) -> Option<Self> {
@@ -270,6 +313,7 @@ impl App {
         }
         self.file_view = false;
         self.drag = None;
+        self.split_history.clear();
         self.split = match name {
             "结束分屏" | "合并所有标签组" => None,
             "双终端分屏" if self.split.is_some() => None,
@@ -291,6 +335,126 @@ impl App {
         };
     }
 
+    fn return_action(&self, pane: Option<&str>) -> Return {
+        match (pane, self.split_history.back()) {
+            (None, None) => Return::All,
+            (Some(id), step) if step.is_none_or(|last| last.moved != id) => {
+                Return::Fold(id.to_owned())
+            }
+            _ => Return::Undo,
+        }
+    }
+
+    fn restore_split(&mut self, ui: &Ui, action: Return) {
+        match action {
+            Return::Undo => {
+                let Some(step) = self.split_history.pop_back() else {
+                    return;
+                };
+                self.split = step.layout;
+                self.select(step.active);
+                self.previous = step.previous;
+            }
+            Return::Fold(id) => {
+                let Some(group) = self.split.clone().and_then(|l| l.merge_group(&id, None)) else {
+                    return;
+                };
+                self.split_history.clear();
+                self.split = group.into_split();
+                self.select(id);
+            }
+            Return::All => self.arrange("合并所有标签组"),
+        }
+        self.drag = None;
+        ui.memory_mut(|m| m.stop_text_input());
+        ui.ctx().request_repaint();
+    }
+
+    pub(super) fn rail_drop(&self, ui: &Ui, area: Rect, button: Rect) -> Option<Return> {
+        let drag = self.drag.as_ref()?;
+        if self.split.is_none()
+            || self.file_view
+            || !self.dialog.is_empty()
+            || !self.prompts.is_empty()
+            || !self.alert.is_empty()
+            || e::Popup::is_any_open(ui.ctx())
+        {
+            return None;
+        }
+        let pos = ui.input(|i| {
+            if i.focused && (i.pointer.primary_down() || i.pointer.primary_released()) {
+                i.pointer.interact_pos()
+            } else {
+                None
+            }
+        })?;
+        if !area.contains(pos)
+            || pos.distance(drag.origin) <= ui.ctx().options(|o| o.input_options.max_click_dist)
+        {
+            return None;
+        }
+        // Keep horizontal sorting for drags which started on the tab rail.
+        if drag.grab_x.is_none() {
+            Some(self.return_action(Some(&drag.id)))
+        } else if button.contains(pos) {
+            Some(self.return_action(None))
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn restore_control(
+        &mut self,
+        ui: &mut Ui,
+        area: Rect,
+        button: Rect,
+        returning: Option<Return>,
+    ) {
+        if let Some(action) = returning {
+            ui.ctx().set_cursor_icon(e::CursorIcon::Grabbing);
+            let face = area.shrink2(vec2(6., 4.));
+            depth::gradient(ui, face, 8, Color::from_rgb(55, 134, 247), BLUE);
+            depth::rim(ui, face, 8, BLUE);
+            ui.painter().text(
+                face.center(),
+                e::Align2::CENTER_CENTER,
+                format!("{}   松开{}", ic::ARROW_U_UP_LEFT, action.label()),
+                FontId::proportional(14.),
+                Color::WHITE,
+            );
+            if ui.input(|i| i.pointer.primary_released()) {
+                self.restore_split(ui, action);
+            }
+            return;
+        }
+        let undo = !self.split_history.is_empty();
+        let (icon, label, tip) = if undo {
+            (
+                ic::ARROW_U_UP_LEFT,
+                "还原分屏",
+                "还原上一步布局 · 也可以将分区标题拖回标签栏",
+            )
+        } else {
+            (
+                ic::STACK,
+                "合并分屏",
+                "合并所有标签组 · 将分区标题拖回标签栏可收起单个分区",
+            )
+        };
+        if control(
+            ui,
+            button,
+            &format!("{icon}  {label}"),
+            tip,
+            Style::Outline,
+            12.5,
+        )
+        .clicked()
+        {
+            self.restore_split(ui, self.return_action(None));
+        }
+    }
+
     fn dock_tab(&mut self, ui: &Ui, area: Rect, panes: &[(String, Rect)]) {
         let Some(drag) = &self.drag else { return };
         let Some(pos) = ui.input(|i| i.pointer.interact_pos()) else {
@@ -304,11 +468,27 @@ impl App {
         };
         let zone = DropZone::at(*rect, pos);
         let id = drag.id.clone();
-        let proposal = self
-            .split
-            .clone()
-            .unwrap_or_else(|| self.single_group())
-            .dock(&id, target, zone);
+        let title = drag.grab_x.is_none();
+        let on_title = pos.y < rect.top() + PANE_TITLE_HEIGHT;
+        if title && id == *target && on_title {
+            return;
+        }
+        if !title && self.split.is_some() && id == *target && matches!(zone, DropZone::Center) {
+            let action = self.return_action(Some(&id));
+            if ui.input(|i| i.pointer.primary_released()) {
+                self.restore_split(ui, action);
+            } else {
+                preview(ui, *rect, action.label(), true);
+            }
+            return;
+        }
+        let layout = self.split.clone().unwrap_or_else(|| self.single_group());
+        let merge = title && id != *target && (matches!(zone, DropZone::Center) || on_title);
+        let proposal = if merge {
+            layout.merge_group(&id, Some(target))
+        } else {
+            layout.dock(&id, target, zone)
+        };
         let Some(mut proposal) = proposal else {
             let tip = if self.tabs.len() < 2 {
                 "请先打开另一个终端"
@@ -321,6 +501,22 @@ impl App {
             return;
         };
         if ui.input(|i| i.pointer.primary_released()) {
+            if matches!(proposal, Layout::Split { .. })
+                && !merge
+                && !matches!(zone, DropZone::Center)
+            {
+                if self.split_history.len() >= 64 {
+                    self.split_history.pop_front();
+                }
+                self.split_history.push_back(SplitStep {
+                    layout: self.split.take(),
+                    active: self.active.clone(),
+                    previous: self.previous.clone(),
+                    moved: id.clone(),
+                });
+            } else {
+                self.split_history.clear();
+            }
             self.split = proposal.into_split();
             self.select(id);
             ui.memory_mut(|m| m.stop_text_input());
@@ -330,7 +526,16 @@ impl App {
             .into_iter()
             .find(|(key, _)| key == &id)
         {
-            preview(ui, rect, zone.label(), true);
+            preview(
+                ui,
+                rect,
+                if merge {
+                    "合并两个分区"
+                } else {
+                    zone.label()
+                },
+                true,
+            );
         }
     }
 

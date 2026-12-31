@@ -259,3 +259,154 @@ fn escape_dismissing_tab_menu_never_reaches_the_active_pty() {
     step(&mut app, &ctx, vec![escape]);
     assert_eq!(data.take()[0]["data"], "\x1b");
 }
+
+#[test]
+fn returning_the_pane_to_the_rail_undoes_one_split_including_its_original_group() {
+    let (mut app, ctx) = six();
+    drag(&mut app, &ctx, pos2(60., 23.), pos2(1120., 320.));
+    drag(&mut app, &ctx, pos2(575., 120.), pos2(700., 120.));
+    let size = app.tabs[1].parser.screen().size();
+    assert_eq!(panes(&mut app, &ctx), ["b", "a"]);
+    // c was in b's group, but is split off underneath a.
+    drag(&mut app, &ctx, pos2(346., 23.), pos2(900., 650.));
+    assert_eq!(panes(&mut app, &ctx), ["b", "a", "c"]);
+    drag(&mut app, &ctx, pos2(830., 378.), pos2(300., 23.));
+    assert_eq!(panes(&mut app, &ctx), ["b", "a"]);
+    assert_eq!(app.tabs[1].parser.screen().size(), size);
+    assert_eq!(app.active, "a");
+    app.select("c".into());
+    assert_eq!(panes(&mut app, &ctx), ["c", "a"]);
+    drag(&mut app, &ctx, pos2(830., 64.), pos2(42., 23.));
+    assert!(app.split.is_none());
+    assert_eq!(app.active, "b");
+    assert_eq!(
+        app.tabs.iter().map(|t| t.id.as_str()).collect::<String>(),
+        "abcdef"
+    );
+}
+
+#[test]
+fn returning_a_relocated_pane_restores_its_position_and_size() {
+    let (mut app, ctx) = six();
+    app.action("平铺所有标签");
+    step(&mut app, &ctx, vec![]);
+    let size = app.tabs[2].parser.screen().size();
+    drag(&mut app, &ctx, pos2(346., 23.), pos2(20., 180.));
+    assert_ne!(panes(&mut app, &ctx), ["a", "b", "c", "d", "e", "f"]);
+    drag(&mut app, &ctx, pos2(73., 64.), pos2(940., 16.));
+    assert_eq!(panes(&mut app, &ctx), ["a", "b", "c", "d", "e", "f"]);
+    assert_eq!(app.tabs[2].parser.screen().size(), size);
+}
+
+#[test]
+fn dragging_a_title_into_the_other_pane_merges_its_hidden_tabs_too() {
+    let (mut app, ctx) = six();
+    drag(&mut app, &ctx, pos2(60., 23.), pos2(1120., 320.));
+    assert_eq!(panes(&mut app, &ctx), ["b", "a"]);
+    drag(&mut app, &ctx, pos2(260., 64.), pos2(860., 355.));
+    assert!(app.split.is_none());
+    assert_eq!(app.active, "b");
+    assert_eq!(app.tabs.len(), 6);
+}
+
+#[test]
+fn a_tab_dragged_to_its_own_pane_center_returns_without_reordering() {
+    let (mut app, ctx) = six();
+    drag(&mut app, &ctx, pos2(60., 23.), pos2(1120., 320.));
+    drag(&mut app, &ctx, pos2(60., 23.), pos2(870., 333.));
+    assert!(app.split.is_none());
+    assert_eq!(app.tabs[0].id, "a");
+    assert_eq!(app.active, "b");
+}
+
+#[test]
+fn returning_after_a_session_change_never_revives_a_closed_tab() {
+    let (mut app, ctx) = six();
+    drag(&mut app, &ctx, pos2(60., 23.), pos2(1120., 320.));
+    app.close("b");
+    app.connect(&V::Null, None);
+    let fresh = app.active.clone();
+    step(&mut app, &ctx, vec![]);
+    drag(&mut app, &ctx, pos2(840., 64.), pos2(360., 23.));
+    assert!(app.split.is_none());
+    assert_eq!(app.active, fresh);
+    assert!(app.current().is_some());
+    assert_eq!(app.tabs.len(), 6);
+}
+
+#[test]
+fn restore_control_keeps_the_rail_available_for_horizontal_reordering() {
+    let (mut app, ctx) = six();
+    drag(&mut app, &ctx, pos2(60., 23.), pos2(1120., 320.));
+    drag(&mut app, &ctx, pos2(346., 23.), pos2(26., 23.));
+    assert_eq!(app.tabs[0].id, "c");
+    assert_eq!(panes(&mut app, &ctx), ["b", "a"]);
+    let out = step(&mut app, &ctx, vec![]);
+    let restore = out
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            e::Shape::Text(t) if t.pos.y < 43. && t.galley.text().contains("还原") => {
+                Some(t.pos + t.galley.size() * 0.5)
+            }
+            _ => None,
+        })
+        .expect("restore action on the tab rail");
+    for pressed in [true, false] {
+        step(
+            &mut app,
+            &ctx,
+            vec![
+                Event::PointerMoved(restore),
+                button(restore.x, restore.y, pressed),
+            ],
+        );
+    }
+    assert!(app.split.is_none());
+    assert_eq!(app.tabs[0].id, "c");
+}
+
+#[test]
+fn dragging_along_the_title_is_safe_and_releasing_on_another_title_merges() {
+    let (mut app, ctx) = six();
+    drag(&mut app, &ctx, pos2(60., 23.), pos2(1120., 320.));
+    drag(&mut app, &ctx, pos2(200., 64.), pos2(230., 64.));
+    assert_eq!(panes(&mut app, &ctx), ["b", "a"]);
+    drag(&mut app, &ctx, pos2(200., 64.), pos2(830., 64.));
+    assert!(app.split.is_none());
+    assert_eq!(app.tabs.len(), 6);
+    assert_eq!(app.active, "b");
+}
+
+#[test]
+fn cancelling_a_return_does_not_consume_the_last_split() {
+    let (mut app, ctx) = six();
+    drag(&mut app, &ctx, pos2(60., 23.), pos2(1120., 320.));
+    let start = pos2(830., 64.);
+    let end = pos2(203., 23.);
+    step(
+        &mut app,
+        &ctx,
+        vec![Event::PointerMoved(start), button(start.x, start.y, true)],
+    );
+    let held = step(&mut app, &ctx, vec![Event::PointerMoved(end)]);
+    assert!(held.shapes.iter().any(
+        |s| matches!(&s.shape,e::Shape::Text(t) if t.galley.text().contains("松开还原上次分屏"))
+    ));
+    step(
+        &mut app,
+        &ctx,
+        vec![Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        }],
+    );
+    step(&mut app, &ctx, vec![button(end.x, end.y, false)]);
+    assert_eq!(panes(&mut app, &ctx), ["b", "a"]);
+    drag(&mut app, &ctx, start, end);
+    assert!(app.split.is_none());
+    assert_eq!(app.active, "b");
+}

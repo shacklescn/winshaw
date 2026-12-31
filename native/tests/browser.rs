@@ -728,6 +728,27 @@ async fn smoke() -> Result<()> {
         b.key("Enter", 13).await?;
     }
     b.capture("six-tabs").await?;
+    // Split #2 under #1 even though it came from the group containing #6.
+    // Returning each title must also restore the previous input destination.
+    b.drag(310, 119, 1250, 425, false, "return-setup-two")
+        .await?;
+    b.drag(453, 119, 1030, 695, false, "return-setup-three")
+        .await?;
+    b.capture("return-three").await?;
+    for (x, y, name) in [(970, 451, "two"), (931, 151, "single")] {
+        b.drag(x, y, 580, 116, false, &format!("return-preview-{name}"))
+            .await?;
+        b.call("Input.insertText", json!({"text":"echo $pane >> restored"}))
+            .await?;
+        b.key("Enter", 13).await?;
+        b.capture(&format!("return-{name}")).await?;
+    }
+    let restored = if let Some(c) = &container {
+        docker(&["exec", &c.0, "cat", "/data/workspace/restored"], None)?
+    } else {
+        fs::read_to_string(tmp.path().join("work/restored"))?
+    };
+    assert_eq!(restored.trim(), "1\n6");
     for (from, x, y, name) in [
         (310, 1250, 425, "right"),
         (453, 500, 695, "below-left"),

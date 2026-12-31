@@ -3,8 +3,9 @@ use e::emath::GuiRounding;
 use e::Sense;
 use e::{Event, FontId, Key, Pos2, Rect};
 use vt100::{MouseProtocolEncoding, MouseProtocolMode, Parser};
+const PANE_TITLE_HEIGHT: f32 = 27.;
 mod layout;
-pub(super) use layout::Layout;
+pub(super) use layout::{Layout, SplitStep};
 mod text;
 pub(super) use text::Search;
 // Row zero is the first live row. History rows are negative, regardless of the viewport.
@@ -466,12 +467,17 @@ impl App {
                 depth::bar_surface(ui, area, true);
                 ui.spacing_mut().item_spacing = vec2(3., 0.);
                 let mut plus = false;
+                let show_restore = self.split.is_some() && !self.file_view;
+                let restore =
+                    Rect::from_center_size(area.right_center() - vec2(54., -1.), vec2(92., 29.));
+                let returning = self.rail_drop(ui, area, restore);
+                let reserve = if show_restore { 184. } else { 88. };
                 ui.add_space(6.);
                 ui.horizontal(|ui| {
                     ui.add_space(10.);
                     ScrollArea::horizontal()
                         .scroll_source(e::scroll_area::ScrollSource::MOUSE_WHEEL)
-                        .max_width((area.width() - 88.).max(100.))
+                        .max_width((area.width() - reserve).max(100.))
                         .scroll_bar_visibility(e::scroll_area::ScrollBarVisibility::AlwaysHidden)
                         .id_salt("tabrail")
                         .show(ui, |ui| {
@@ -525,7 +531,11 @@ impl App {
                                     slots.push((rect, r));
                                 }
                                 // Keep hit boxes stationary and paint the floating tab last.
-                                let moving = self.moving_tab(ui, &slots);
+                                let moving = if returning.is_some() {
+                                    None
+                                } else {
+                                    self.moving_tab(ui, &slots)
+                                };
                                 let mut groups = HashMap::new();
                                 if let Some(layout) = &self.split {
                                     layout.numbers(&mut 0, &mut groups);
@@ -738,7 +748,7 @@ impl App {
                 }
                 if !self.tabs.is_empty() {
                     ui.painter().text(
-                        area.right_center() - vec2(11., -3.),
+                        area.right_center() - vec2(reserve - 77., -3.),
                         e::Align2::RIGHT_CENTER,
                         format!(
                             "{} 个在线",
@@ -747,6 +757,9 @@ impl App {
                         FontId::proportional(11.5),
                         muted(ui),
                     );
+                }
+                if show_restore {
+                    self.restore_control(ui, area, restore, returning);
                 }
             });
         if self.broadcast {
@@ -817,7 +830,7 @@ impl App {
         );
         let id = self.tabs[index].id.clone();
         let mut body = area;
-        let top = area.with_max_y((area.top() + 27.).min(area.bottom()));
+        let top = area.with_max_y((area.top() + PANE_TITLE_HEIGHT).min(area.bottom()));
         if self.split.is_some() {
             body = area.with_min_y(top.bottom());
             let title = ui
