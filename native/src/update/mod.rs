@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use std::time::Duration;
 use tokio::sync::mpsc;
 
+const RELEASES: &str = "https://github.com/shacklescn/winshaw/releases";
 const API: &str = "https://api.github.com/repos/shacklescn/winshaw/releases";
 const PUBLIC: &str = include_str!("../../../assets/update-ed25519.pub");
 const MAX_SIZE: usize = 128 * 1024 * 1024;
@@ -27,8 +28,6 @@ fn arch() -> &'static str {
 struct Release {
     version: String,
     size: usize,
-    dmg: u64,
-    signature: u64,
     sha256: String,
     notes: String,
 }
@@ -83,8 +82,6 @@ fn candidate(data: &V, current: &str, arch: &str) -> Result<Option<Release>> {
     Ok(Some(Release {
         version: version.into(),
         size,
-        dmg: package["id"].as_u64().context("安装包编号无效")?,
-        signature: sign["id"].as_u64().context("签名编号无效")?,
         sha256: sha256.into(),
         notes,
     }))
@@ -138,17 +135,14 @@ fn client() -> Result<Client> {
 
 async fn fetch(
     c: &Client,
-    id: Option<u64>,
+    url: &str,
+    exact: bool,
     limit: usize,
     mut progress: impl FnMut(usize),
 ) -> Result<Vec<u8>> {
-    let (url, accept, timeout) = match id {
-        None => (format!("{API}/latest"), "application/vnd.github+json", 25),
-        Some(n) => (format!("{API}/assets/{n}"), "application/octet-stream", 600),
-    };
+    let timeout = if exact { 600 } else { 20 };
     let mut response = c
         .get(url)
-        .header("Accept", accept)
         .timeout(Duration::from_secs(timeout))
         .send()
         .await
@@ -175,26 +169,115 @@ async fn fetch(
         bytes.extend_from_slice(&chunk);
         progress(bytes.len());
     }
-    if id.is_some() {
+    if exact {
         ensure!(bytes.len() == limit, "下载不完整，请重试");
     }
     Ok(bytes)
 }
 
+// Read the public Latest attachment without spending any REST API quota.
+// Only a validated version and our own architecture enter the download URL.
+fn from_checksums(sums: &str, current: &str, arch: &str) -> Result<Option<(String, String)>> {
+    let suffix = format!("-{arch}.dmg");
+    let entries: Vec<_> = sums
+        .lines()
+        .filter_map(|line| line.split_once("  "))
+        .collect();
+    let mut matches = entries
+        .iter()
+        .filter(|(_, name)| name.starts_with("winshaw-") && name.ends_with(&suffix));
+    let &(hash, name) = matches.next().context("未找到适配这台 Mac 的正式版")?;
+    ensure!(matches.next().is_none(), "更新清单中存在多个安装包");
+    let v = name
+        .strip_prefix("winshaw-")
+        .and_then(|s| s.strip_suffix(&suffix))
+        .context("更新清单格式错误")?;
+    let next = Version::parse(v).context("更新清单版本号无效")?;
+    if !next.pre.is_empty() || !next.build.is_empty() || next <= Version::parse(current)? {
+        return Ok(None);
+    }
+    let valid = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
+    let sig = format!("{name}.sig");
+    ensure!(
+        valid(hash) && entries.iter().any(|(digest, n)| *n == sig && valid(digest)),
+        "新版签名或校验清单不完整"
+    );
+    Ok(Some((v.to_string(), hash.to_string())))
+}
+
+fn package_url(version: &str) -> String {
+    format!(
+        "{RELEASES}/download/v{version}/winshaw-{version}-{}.dmg",
+        arch()
+    )
+}
+
 async fn latest(current: &str) -> Result<Option<Release>> {
-    let bytes = fetch(&client()?, None, 1024 * 1024, |_| {}).await?;
-    candidate(
-        &serde_json::from_slice(&bytes).context("GitHub 返回的版本信息无效")?,
+    let c = client()?;
+    let sums = fetch(
+        &c,
+        &format!("{RELEASES}/latest/download/SHA256SUMS"),
+        false,
+        64 * 1024,
+        |_| {},
+    )
+    .await?;
+    let Some((version, sha256)) = from_checksums(
+        std::str::from_utf8(&sums).context("更新清单格式错误")?,
         current,
         arch(),
+    )?
+    else {
+        return Ok(None);
+    };
+
+    // Changelog and size are optional metadata. A shared network may exhaust
+    // GitHub's anonymous REST quota even when all release files are reachable.
+    if let Ok(Ok(bytes)) = tokio::time::timeout(
+        Duration::from_secs(4),
+        fetch(&c, &format!("{API}/latest"), false, 1024 * 1024, |_| {}),
     )
+    .await
+    {
+        if let Ok(data) = serde_json::from_slice(&bytes) {
+            if let Ok(Some(r)) = candidate(&data, current, arch()) {
+                if r.version == version && r.sha256 == sha256 {
+                    return Ok(Some(r));
+                }
+            }
+        }
+    }
+    let response = c
+        .head(package_url(&version))
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await
+        .context("无法连接正式版下载服务")?;
+    ensure!(
+        response.status().is_success(),
+        "正式版安装包暂不可用，请稍后重试"
+    );
+    let size = response
+        .headers()
+        .get(reqwest::header::CONTENT_LENGTH)
+        .and_then(|h| h.to_str().ok())
+        .and_then(|s| s.parse::<usize>().ok())
+        .filter(|n| (1..=MAX_SIZE).contains(n))
+        .context("无法确认安装包大小")?;
+    Ok(Some(Release {
+        version,
+        sha256,
+        size,
+        notes: "新版本已发布，可直接下载并安装。".into(),
+    }))
 }
 
 async fn download(release: &Release, mut progress: impl FnMut(usize)) -> Result<Vec<u8>> {
     let client = client()?;
-    let signature = fetch(&client, Some(release.signature), 64, |_| {}).await?;
+    let url = package_url(&release.version);
+    let signature = fetch(&client, &format!("{url}.sig"), true, 64, |_| {}).await?;
     let mut last = 0;
-    let bytes = fetch(&client, Some(release.dmg), release.size, |size| {
+    let bytes = fetch(&client, &url, true, release.size, |size| {
         let percent = size * 100 / release.size;
         if percent > last {
             last = percent;

@@ -62,3 +62,28 @@ fn launch_failure_restores_the_installed_bundle() -> Result<()> {
     assert_eq!(read(), "new");
     Ok(())
 }
+
+#[test]
+fn static_release_list_works_when_github_api_quota_is_exhausted() {
+    let digest = "1".repeat(64);
+    let signed=format!("{digest}  winshaw-0.5.12-arm64.dmg\n{digest}  winshaw-0.5.12-arm64.dmg.sig\n{digest}  winshaw-web-0.5.12-linux-amd64.tar.gz\n");
+    assert_eq!(
+        from_checksums(&signed, "0.5.9", "arm64").unwrap(),
+        Some(("0.5.12".to_owned(), digest))
+    );
+    assert!(from_checksums(&signed, "0.5.12", "arm64")
+        .unwrap()
+        .is_none());
+    assert!(from_checksums(&signed, "0.5.13", "arm64")
+        .unwrap()
+        .is_none());
+    assert!(from_checksums(&signed, "0.5.9", "x86_64").is_err());
+    assert!(from_checksums(signed.lines().next().unwrap(), "0.5.9", "arm64").is_err());
+    assert!(from_checksums(&signed.replace("0.5.12", "../bad"), "0.5.9", "arm64").is_err());
+    assert!(
+        from_checksums(&signed.replace("0.5.12", "0.5.12-rc.1"), "0.5.9", "arm64")
+            .unwrap()
+            .is_none()
+    );
+    assert!(from_checksums(&signed.repeat(2), "0.5.9", "arm64").is_err());
+}
