@@ -1,7 +1,7 @@
 services:
   winshaw:
     build: .
-    image: "${WINSHAW_IMAGE:-qinwenxiang/winshaw:0.5.14}"
+    image: "${WINSHAW_IMAGE:-qinwenxiang/winshaw:0.5.15}"
     restart: unless-stopped
     ports:
       - "127.0.0.1:${WINSHAW_PORT:-3000}:3000"

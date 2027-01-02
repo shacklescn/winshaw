@@ -1,5 +1,5 @@
 use super::{
-    tests::{button, fixture},
+    tests::{button, fixture, wheel},
     *,
 };
 use e::pos2;
@@ -182,6 +182,54 @@ impl Transport for Wire {
     }
     fn pick(&mut self, _: &str) {}
     fn save(&mut self, _: V) {}
+}
+
+#[test]
+fn held_wheel_stays_in_the_original_pane_until_release() {
+    let (mut app, ctx) = six();
+    let data = Rc::new(RefCell::new(Vec::new()));
+    app.io = Box::new(Wire(data.clone()));
+    app.action("双终端分屏");
+    step(&mut app, &ctx, vec![]);
+    for tab in &mut app.tabs[..2] {
+        tab.output(&b"log\r\n".repeat(100));
+    }
+    app.tabs[1].output(b"\x1b[?1000h\x1b[?1006h");
+    step(&mut app, &ctx, vec![button(150., 400., true)]);
+    step(&mut app, &ctx, vec![Event::PointerGone]);
+    step(
+        &mut app,
+        &ctx,
+        vec![Event::PointerMoved(pos2(800., 300.)), wheel(1.)],
+    );
+    assert_eq!(app.tabs[0].parser.screen().scrollback(), 1);
+    assert_eq!(app.tabs[1].parser.screen().scrollback(), 0);
+    assert!(data.borrow().is_empty());
+    step(&mut app, &ctx, vec![button(800., 300., false)]);
+    step(&mut app, &ctx, vec![wheel(1.)]);
+    assert_eq!(app.tabs[0].parser.screen().scrollback(), 1);
+    let sent = data.take();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["tab"], "b");
+    assert!(t(&sent[0]["data"]).starts_with("\x1b[<64;"));
+}
+
+#[test]
+fn held_wheel_uses_local_history_during_selection_even_with_mouse_reporting() {
+    let (mut app, ctx) = six();
+    let data = Rc::new(RefCell::new(Vec::new()));
+    app.io = Box::new(Wire(data.clone()));
+    app.tabs[1].output(&b"log\r\n".repeat(100));
+    app.tabs[1].output(b"\x1b[?1000h\x1b[?1006h");
+    step(&mut app, &ctx, vec![button(120., 400., true)]);
+    step(&mut app, &ctx, vec![wheel(1.)]);
+    step(&mut app, &ctx, vec![wheel(1.), button(120., 400., false)]);
+    assert_eq!(app.tabs[1].parser.screen().scrollback(), 2);
+    assert!(data.borrow().is_empty());
+    step(&mut app, &ctx, vec![wheel(-1.)]);
+    let sent = data.take();
+    assert_eq!(sent.len(), 1);
+    assert!(t(&sent[0]["data"]).starts_with("\x1b[<65;"));
 }
 
 #[test]

@@ -82,6 +82,7 @@ pub(super) struct Tab {
     pub cancelled: bool,
     anchor: Option<Point>,
     end: Option<Point>,
+    selection_pointer: Option<Pos2>,
     pub(super) log: VecDeque<u8>,
 }
 impl Tab {
@@ -96,6 +97,7 @@ impl Tab {
             cancelled: false,
             anchor: None,
             end: None,
+            selection_pointer: None,
             log: VecDeque::new(),
         }
     }
@@ -131,6 +133,7 @@ impl Tab {
     fn clear_selection(&mut self) {
         self.anchor = None;
         self.end = None;
+        self.selection_pointer = None;
     }
 
     fn point(&self, (row, col): (u16, u16)) -> Point {
@@ -1008,22 +1011,35 @@ impl App {
                 ((pos.x - inner.left()) / w).clamp(0., (cols - 1) as f32) as u16,
             )
         };
-        let primary = e::PointerButton::Primary;
-        let held = r.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down());
-        if enabled
-            && (held && ui.input(|i| i.pointer.primary_pressed())
-                || r.drag_started_by(primary) && tab.anchor.is_none())
-        {
-            if let Some(pos) = ui.input(|i| i.pointer.press_origin()) {
-                let point = tab.point(cell(pos));
-                if ui.input(|i| i.modifiers.shift) && tab.anchor.is_some() {
-                    tab.end = Some(point);
-                } else {
-                    tab.anchor = Some(point);
-                    tab.end = None;
+        // egui can lose the widget's drag/hover flags on PointerGone while
+        // the button is still down. Capture the press in its original pane
+        // and retain the last position for wheel events without coordinates.
+        let (down, released) = ui.input(|i| {
+            let pointer = &i.pointer;
+            let down = pointer.primary_down();
+            let released = !down && pointer.primary_released();
+            if !enabled || !i.focused || !(down || released) {
+                tab.selection_pointer = None;
+            } else if pointer.primary_pressed() {
+                tab.selection_pointer = pointer
+                    .press_origin()
+                    .filter(|_| r.is_pointer_button_down_on());
+                if let Some(pos) = tab.selection_pointer {
+                    let point = tab.point(cell(pos));
+                    if i.modifiers.shift && tab.anchor.is_some() {
+                        tab.end = Some(point);
+                    } else {
+                        tab.anchor = Some(point);
+                        tab.end = None;
+                    }
                 }
             }
-        }
+            if let Some(pos) = &mut tab.selection_pointer {
+                *pos = pointer.interact_pos().unwrap_or(*pos);
+            }
+            (down, released)
+        });
+        let held = tab.selection_pointer.is_some();
         let mut copy = false;
         let mut analyze = false;
         r.context_menu(|ui| {
@@ -1061,14 +1077,16 @@ impl App {
             }
         });
         let mut scrolled = false;
-        if enabled && (r.hovered() || held) {
+        if enabled && (held || !down && !released && r.hovered()) {
             ui.ctx().set_cursor_icon(e::CursorIcon::Text);
             let (dy, ctrl, time, pos) = ui.input(|i| {
                 (
                     i.raw_scroll_delta.y,
                     i.modifiers.ctrl || i.modifiers.command,
                     i.time,
-                    i.pointer.hover_pos().unwrap_or_default(),
+                    tab.selection_pointer
+                        .or(i.pointer.hover_pos())
+                        .unwrap_or_default(),
                 )
             });
             if dy != 0. {
@@ -1078,7 +1096,9 @@ impl App {
                         zoom = dy.signum() as i16;
                         self.zoom_time = time;
                     }
-                } else if s.mouse_protocol_mode() != MouseProtocolMode::None {
+                } else if s.mouse_protocol_mode() != MouseProtocolMode::None
+                    && (!held || s.alternate_screen())
+                {
                     let (y, x) = cell(pos);
                     let code = if dy > 0. { 64 } else { 65 };
                     if s.mouse_protocol_encoding() == MouseProtocolEncoding::Sgr {
@@ -1102,8 +1122,7 @@ impl App {
                 }
             }
         }
-        // Wheel reports belong to the terminal under the pointer, even when a
-        // different pane has keyboard focus (or broadcast input is enabled).
+        // Wheel reports are local to one pane, even with broadcast input enabled.
         if !input.is_empty() {
             if tab.status == "已连接" {
                 self.io
@@ -1111,17 +1130,17 @@ impl App {
             }
             input.clear();
         }
-        if enabled
-            && tab.anchor.is_some()
-            && (r.dragged_by(primary)
-                || r.drag_stopped_by(primary)
-                || held && (scrolled || tab.end.is_some()))
-        {
-            if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
+        if let Some(pos) = tab.selection_pointer {
+            if scrolled || tab.end.is_some() || ui.input(|i| i.pointer.is_decidedly_dragging()) {
                 tab.end = Some(tab.point(cell(pos)));
             }
+            if released {
+                tab.selection_pointer = None;
+            }
         }
-        if enabled && (r.triple_clicked() || r.double_clicked()) {
+        // A stationary wheel gesture can still be classified as a click.
+        // Do not replace its multi-row selection on a rapid second press.
+        if enabled && (!held || tab.end.is_none()) && (r.triple_clicked() || r.double_clicked()) {
             if let Some(pos) = r.interact_pointer_pos().filter(|pos| inner.contains(*pos)) {
                 tab.select_at(tab.point(cell(pos)), r.triple_clicked());
             }
@@ -1131,8 +1150,7 @@ impl App {
         {
             tab.clear_selection();
         }
-        if enabled && auto_copy && tab.end.is_some() && (r.drag_stopped_by(primary) || r.clicked())
-        {
+        if enabled && auto_copy && tab.end.is_some() && (held && released || r.clicked()) {
             copy = true;
         }
         if enabled
@@ -1668,6 +1686,68 @@ mod tests {
         assert_eq!(tab.parser.screen().scrollback(), 20_000);
     }
 
+    pub(super) fn wheel(dy: f32) -> Event {
+        Event::MouseWheel {
+            unit: e::MouseWheelUnit::Point,
+            delta: vec2(0., dy),
+            modifiers: Default::default(),
+        }
+    }
+
+    #[test]
+    fn held_wheel_without_movement_is_not_a_double_click() {
+        let (mut app, ctx) = fixture();
+        frame(&mut app, &ctx, vec![]);
+        app.tabs[1].output(&b"example\r\n".repeat(60));
+        // A user can click to focus, then immediately hold and scroll in place.
+        frame(&mut app, &ctx, vec![button(25., 120., true)]);
+        frame(&mut app, &ctx, vec![button(25., 120., false)]);
+        frame(&mut app, &ctx, vec![button(25., 120., true)]);
+        frame(&mut app, &ctx, vec![wheel(1.)]);
+        frame(&mut app, &ctx, vec![wheel(1.)]);
+        frame(&mut app, &ctx, vec![button(25., 120., false)]);
+        assert_eq!(app.tabs[1].parser.screen().scrollback(), 2);
+        assert_eq!(app.tabs[1].selected().lines().count(), 3);
+    }
+
+    #[test]
+    fn held_wheel_keeps_the_anchor_when_the_pointer_leaves_before_or_during_a_drag() {
+        for moved in [false, true] {
+            let (mut app, ctx) = fixture();
+            app.data["state"]["settings"]["terminalCopyOnSelect"] = true.into();
+            frame(&mut app, &ctx, vec![]);
+            let lines: Vec<_> = (1..=160).map(|n| format!("line{n:03}")).collect();
+            app.tabs[1].output(lines.join("\r\n").as_bytes());
+            frame(&mut app, &ctx, vec![button(180., 262., true)]);
+            let start = e::pos2(19., 262.);
+            if moved {
+                frame(&mut app, &ctx, vec![Event::PointerMoved(start)]);
+            }
+            frame(&mut app, &ctx, vec![Event::PointerGone]);
+            frame(&mut app, &ctx, vec![wheel(800.)]);
+            assert_eq!(app.tabs[1].parser.screen().scrollback(), 30);
+            assert_eq!(app.tabs[1].selected().lines().count(), 31);
+            frame(
+                &mut app,
+                &ctx,
+                vec![Event::PointerMoved(start), wheel(800.)],
+            );
+            frame(&mut app, &ctx, vec![wheel(-1.)]);
+            assert_eq!(app.tabs[1].parser.screen().scrollback(), 59);
+            let result = frame(&mut app, &ctx, vec![button(start.x, start.y, false)]);
+            let expected = lines[100..].join("\n");
+            assert_eq!(app.tabs[1].selected(), expected);
+            assert!(result
+                .platform_output
+                .commands
+                .iter()
+                .any(|cmd| matches!(cmd,e::OutputCommand::CopyText(text) if text == &expected)));
+            frame(&mut app, &ctx, vec![wheel(-800.)]);
+            assert_eq!(app.tabs[1].parser.screen().scrollback(), 29);
+            assert_eq!(app.tabs[1].selected(), expected);
+        }
+    }
+
     #[test]
     fn held_wheel_extends_selection_and_release_freezes_clipboard() {
         let (mut app, ctx) = fixture();
@@ -1677,11 +1757,6 @@ mod tests {
         }
         frame(&mut app, &ctx, vec![button(180., 235., true)]);
         frame(&mut app, &ctx, vec![Event::PointerMoved(e::pos2(19., 95.))]);
-        let wheel = |dy| Event::MouseWheel {
-            unit: e::MouseWheelUnit::Point,
-            delta: vec2(0., dy),
-            modifiers: Default::default(),
-        };
         frame(&mut app, &ctx, vec![wheel(500.)]);
         frame(&mut app, &ctx, vec![button(19., 95., false)]);
         let expected = app.tabs[1].selected();
