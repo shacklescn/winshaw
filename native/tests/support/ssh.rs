@@ -1,10 +1,18 @@
 use anyhow::Result;
 use russh::{
-    keys::PublicKey,
-    server::{self, Auth, Msg, Session},
+    keys::PrivateKey,
+    server::{self, Auth, Msg, Session, VerifiedPublicKey},
     Channel, ChannelId, Pty,
 };
 use std::collections::HashMap;
+
+pub fn config(host: PrivateKey) -> server::Config {
+    let mut config = server::Config::default();
+    config.keys.push(host);
+    config.auth_rejection_time = std::time::Duration::from_millis(20);
+    config
+}
+
 #[derive(Default)]
 pub struct Fixture {
     pub stall_sftp: bool,
@@ -19,16 +27,44 @@ impl server::Handler for Fixture {
             Auth::reject()
         })
     }
-    async fn auth_publickey(&mut self, u: &str, _: &PublicKey) -> Result<Auth> {
+    async fn auth_publickey(&mut self, u: &str, _: VerifiedPublicKey<'_>) -> Result<Auth> {
         Ok(if u == "dev" {
             Auth::Accept
         } else {
             Auth::reject()
         })
     }
-    async fn channel_open_session(&mut self, ch: Channel<Msg>, _: &mut Session) -> Result<bool> {
-        self.channels.insert(ch.id(), ch);
+    async fn tcpip_forward(
+        &mut self,
+        address: &str,
+        port: &mut u32,
+        session: &mut Session,
+    ) -> Result<bool> {
+        if address != "127.0.0.1" {
+            return Ok(false);
+        }
+        // Simulate an incoming connection on the requested port without binding it.
+        let handle = session.handle();
+        let port = *port;
+        tokio::spawn(async move {
+            let channel = handle
+                .channel_open_forwarded_tcpip("127.0.0.1", port, "127.0.0.1", 12345)
+                .await
+                .unwrap();
+            channel.data_bytes("tunnel").await.unwrap();
+            channel.eof().await.unwrap();
+        });
         Ok(true)
+    }
+    async fn channel_open_session(
+        &mut self,
+        ch: Channel<Msg>,
+        reply: server::ChannelOpenHandle,
+        _: &mut Session,
+    ) -> Result<()> {
+        self.channels.insert(ch.id(), ch);
+        reply.accept().await;
+        Ok(())
     }
     async fn pty_request(
         &mut self,

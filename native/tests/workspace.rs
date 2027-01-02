@@ -125,10 +125,7 @@ async fn ssh_auth_host_change_and_sftp() -> Result<()> {
     tokio::spawn(async move {
         for host in [k1.clone(), k1, k2.clone(), k2] {
             let (stream, _) = listener.accept().await.unwrap();
-            let config = server::Config {
-                keys: vec![host],
-                ..Default::default()
-            };
+            let config = ssh::config(host);
             tokio::spawn(async move {
                 if let Ok(session) =
                     server::run_stream(Arc::new(config), stream, Fixture::default()).await
@@ -224,6 +221,45 @@ async fn ssh_auth_host_change_and_sftp() -> Result<()> {
         tx.send(json!({"op":"disconnect","tab":"t"})).await?;
         event(&mut rx, "closed").await?;
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn ssh_remote_forward_accepts_channel_and_delivers_data() -> Result<()> {
+    use tokio::io::AsyncReadExt;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let target = TcpListener::bind("127.0.0.1:0").await?;
+    let mut p = profile(listener.local_addr()?.port());
+    p["tunnels"] = json!([{
+        "kind":"remote", "bindPort":18080,
+        "targetHost":"127.0.0.1", "targetPort":target.local_addr()?.port()
+    }]);
+    let dir = tempfile::tempdir()?;
+    let mut db = init(dir.path())?;
+    db.apply("saveSession", json!({"input":p,"secret":"test-only"}))?;
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let config = Arc::new(ssh::config(key()));
+        let session = server::run_stream(config, stream, Fixture::default())
+            .await
+            .unwrap();
+        let _ = session.await;
+    });
+    let (tx, mut rx) = start(Arc::new(Mutex::new(db)));
+    tx.send(json!({"op":"connect","tab":"t","id":"test"}))
+        .await?;
+    let prompt = event(&mut rx, "prompt").await?;
+    tx.send(json!({"op":"answer","id":prompt["id"],"ok":true}))
+        .await?;
+    event(&mut rx, "ready").await?;
+    let mut message = [0; 6];
+    tokio::time::timeout(Duration::from_secs(5), async {
+        target.accept().await?.0.read_exact(&mut message).await
+    })
+    .await??;
+    assert_eq!(&message, b"tunnel");
+    tx.send(json!({"op":"disconnect","tab":"t"})).await?;
+    event(&mut rx, "closed").await?;
     Ok(())
 }
 
@@ -417,10 +453,7 @@ async fn deletion_client(path: &Path, stall: bool) -> Result<(mpsc::Sender<V>, m
     )?;
     tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
-        let config = server::Config {
-            keys: vec![key()],
-            ..Default::default()
-        };
+        let config = ssh::config(key());
         let mut fixture = Fixture::default();
         fixture.stall_sftp = stall;
         let session = server::run_stream(Arc::new(config), stream, fixture)
@@ -520,11 +553,7 @@ async fn cancelled_password_is_distinct_from_a_failed_login() -> Result<()> {
         let host = key();
         for _ in 0..2 {
             let (stream, _) = listener.accept().await.unwrap();
-            let config = server::Config {
-                keys: vec![host.clone()],
-                auth_rejection_time: Duration::from_millis(20),
-                ..Default::default()
-            };
+            let config = ssh::config(host.clone());
             tokio::spawn(async move {
                 if let Ok(connection) =
                     server::run_stream(Arc::new(config), stream, Fixture::default()).await

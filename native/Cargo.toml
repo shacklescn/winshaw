@@ -14,7 +14,11 @@ tokio-util={version="0.7",features=["rt"]}
 axum={version="0.8",features=["ws"]}
 tower-http={version="0.6",features=["fs","set-header"]}
 reqwest={version="0.12",default-features=false,features=["rustls-tls","json","stream"]}
-russh={version="0.60.3",default-features=false,features=["ring","rsa","flate2"]}
+# Keep the existing SSH algorithms and encrypted key support with the ring backend.
+russh={version="0.67.1",default-features=false,features=[
+    "ring", "flate2", "cipher-aes-cbc", "cipher-aes-ctr", "cipher-aes-gcm",
+    "kex-dh", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1",
+]}
 russh-sftp="2.1.1"
 portable-pty="0.9"
 aes-gcm="0.10"

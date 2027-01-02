@@ -190,10 +190,7 @@ async fn upgrade_saved_key_and_password_connect_without_prompts() -> Result<()> 
         &json!({(format!("127.0.0.1:{port}")):fingerprint}),
     )?;
     tokio::spawn(async move {
-        let config = Arc::new(server::Config {
-            keys: vec![host],
-            ..Default::default()
-        });
+        let config = Arc::new(ssh::config(host));
         for _ in 0..2 {
             let (stream, _) = listener.accept().await.unwrap();
             let s = server::run_stream(config.clone(), stream, ssh::Fixture::default())

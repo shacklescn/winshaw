@@ -1,4 +1,4 @@
-FROM --platform=$BUILDPLATFORM rust:1.91.1-bookworm AS browser
+FROM --platform=$BUILDPLATFORM rust:1.91.1-bookworm@sha256:c1e5f19e773b7878c3f7a805dd00a495e747acbdc76fb2337a4ebf0418896b33 AS browser
 WORKDIR /src
 RUN rustup target add wasm32-unknown-unknown
 ARG BUILDARCH
@@ -16,20 +16,27 @@ RUN case "$BUILDARCH" in \
 COPY . .
 RUN cargo run --locked -p xtask -- web
 
-FROM rust:1.91.1-bookworm AS server
+# Use the same musl ABI for the server and runtime on both platforms.
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS base
+RUN apk upgrade --no-cache
+
+FROM base AS server
+RUN apk add --no-cache cargo gcc musl-dev && cargo -V && rustc -vV
 WORKDIR /src
 COPY . .
 RUN cargo build --release --locked -p winshaw --bin winshaw-web --no-default-features
 
-FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tini bash && rm -rf /var/lib/apt/lists/*
+FROM base AS runtime
+# Keep the existing volume owner and interactive Bash terminal across upgrades.
+RUN apk add --no-cache bash ca-certificates libgcc tini && \
+    addgroup -g 10001 winshaw && adduser -D -u 10001 -G winshaw -s /bin/bash winshaw && \
+    mkdir -m 700 /data && chown winshaw:winshaw /data
 WORKDIR /opt/winshaw
-RUN useradd --create-home --uid 10001 winshaw && install -d -o winshaw -g winshaw -m 700 /data
 COPY --from=server /src/target/release/winshaw-web /usr/local/bin/
 COPY --from=browser /src/web/dist/ web/dist/
 COPY LICENSE assets/NotoSansSC-OFL.txt assets/system-icons.txt web/dist/licenses/
-ENV WINSHAW_HOST=0.0.0.0 WINSHAW_PORT=3000 WINSHAW_DATA_DIR=/data WINSHAW_LOCAL_DIR=/data/workspace
+ENV LANG=C.UTF-8 SHELL=/bin/bash WINSHAW_HOST=0.0.0.0 WINSHAW_PORT=3000 WINSHAW_DATA_DIR=/data WINSHAW_LOCAL_DIR=/data/workspace
 USER winshaw
 VOLUME ["/data"]
 EXPOSE 3000
-ENTRYPOINT ["/usr/bin/tini","--","/usr/local/bin/winshaw-web"]
+ENTRYPOINT ["/sbin/tini","--","/usr/local/bin/winshaw-web"]

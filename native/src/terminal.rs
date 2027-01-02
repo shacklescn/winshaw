@@ -31,9 +31,9 @@ struct Handler {
 }
 impl client::Handler for Handler {
     type Error = anyhow::Error;
-    async fn check_server_key(&mut self, key: &keys::PublicKey) -> Result<bool> {
+    async fn check_server_key(&mut self, key: &keys::PublicKeyOrCertificate) -> Result<bool> {
         let c = Client(self.owner.upgrade().context("工作区已关闭")?);
-        let fingerprint = key.fingerprint(HashAlg::Sha256).to_string();
+        let fingerprint = key.public_key().fingerprint(HashAlg::Sha256).to_string();
         let old = c.0.db.lock().await.hosts[&self.host].clone();
         let prompt = core(
             "hostPrompt",
@@ -62,6 +62,7 @@ impl client::Handler for Handler {
         port: u32,
         _: &str,
         _: u32,
+        reply: client::ChannelOpenHandle,
         _: &mut client::Session,
     ) -> Result<()> {
         if let Some(t) = list(&self.rules)
@@ -71,7 +72,18 @@ impl client::Handler for Handler {
             let dest = (text(&t["targetHost"]).to_string(), number(t, "targetPort"));
             let stop = self.cancel.clone();
             tokio::spawn(async move {
-                tokio::select! {_=stop.cancelled()=>{},_=async{if let Ok(mut s)=TcpStream::connect(dest).await{let _=copy_bidirectional(&mut s,&mut channel.into_stream()).await;}}=>{}}
+                tokio::select! {
+                    _ = stop.cancelled() => {},
+                    _ = async {
+                        match TcpStream::connect(dest).await {
+                            Ok(mut stream) => {
+                                reply.accept().await;
+                                let _ = copy_bidirectional(&mut stream, &mut channel.into_stream()).await;
+                            }
+                            Err(_) => reply.reject(russh::ChannelOpenFailure::ConnectFailed).await,
+                        }
+                    } => {}
+                }
             });
         }
         Ok(())
@@ -176,11 +188,10 @@ impl Client {
         let host = text(&s["host"]);
         let port = number(s, "port");
         let secs = number(s, "keepalive") as u64;
-        let cfg = Arc::new(client::Config {
-            keepalive_interval: (secs > 0).then(|| Duration::from_secs(secs)),
-            keepalive_max: 3,
-            ..Default::default()
-        });
+        let mut cfg = client::Config::default();
+        cfg.keepalive_interval = (secs > 0).then(|| Duration::from_secs(secs));
+        cfg.keepalive_max = 3;
+        let cfg = Arc::new(cfg);
         let handler = Handler {
             owner: Arc::downgrade(&self.0),
             tab: tab.into(),

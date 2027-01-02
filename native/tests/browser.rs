@@ -55,11 +55,7 @@ async fn seed_ssh(tmp: &std::path::Path) -> Result<V> {
             .set_modified(std::time::SystemTime::now() - Duration::from_secs(age))?;
     }
     tokio::spawn(async move {
-        let config = Arc::new(server::Config {
-            keys: vec![host],
-            auth_rejection_time: Duration::from_millis(20),
-            ..Default::default()
-        });
+        let config = Arc::new(ssh::config(host));
         for _ in 0..4 {
             let (stream, _) = listener.accept().await.unwrap();
             let config = config.clone();
@@ -336,6 +332,13 @@ async fn smoke() -> Result<()> {
         )?;
         docker(&["start", &c.0], None)?;
         assert_eq!(docker(&["exec", &c.0, "id", "-u"], None)?, "10001");
+        assert_eq!(docker(&["exec", &c.0, "id", "-g"], None)?, "10001");
+        // Existing volumes must stay private and writable by the same user.
+        assert_eq!(
+            docker(&["exec", &c.0, "stat", "-c", "%u:%g %a", "/data"], None)?,
+            "10001:10001 700"
+        );
+        docker(&["exec", &c.0, "test", "-x", "/bin/bash"], None)?;
         container = Some(c);
         None
     } else {
